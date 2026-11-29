@@ -196,7 +196,7 @@ jobs:
           set -euo pipefail
           wheel="$(find dist -maxdepth 1 -name '*.whl' -print -quit)"
           test -n "$wheel"
-          python scripts/check_pypi_candidate.py \
+          python -m scripts.check_pypi_candidate \
             --version "$CANDIDATE_VERSION" \
             --wheel "$wheel" \
             --github-output "$GITHUB_OUTPUT"
