@@ -13,6 +13,26 @@ def _run(command: list[str]) -> None:
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         check=True,
+        text=True,
+    )
+
+
+def _failure_detail(target: DeploymentTarget, error: Exception) -> str:
+    if isinstance(error, subprocess.CalledProcessError):
+        output = "\n".join(
+            text.strip()
+            for text in (error.stdout, error.stderr)
+            if isinstance(text, str) and text.strip()
+        )
+        if not output:
+            return f"remote command exited with status {error.returncode}"
+    elif isinstance(error, OSError):
+        return f"could not start deployment command: {error.strerror or type(error).__name__}"
+    else:
+        return str(error)
+
+    return output.replace(target.ssh_destination, target.alias).replace(
+        target.host, target.alias
     )
 
 
@@ -41,11 +61,15 @@ def deploy_inventory(
     for target in targets:
         try:
             deploy_target(target, version)
-        except (OSError, subprocess.CalledProcessError, ValueError):
+        except (OSError, subprocess.CalledProcessError, ValueError) as error:
             results.append(
                 f"{target.alias}: failed; inspect /var/log/mina/deploy.log on the device"
             )
-            print(f"[{target.alias}] deployment failed; on-device log: /var/log/mina/deploy.log")
+            detail = _failure_detail(target, error)
+            print(
+                f"[{target.alias}] deployment failed: {detail}; "
+                "on-device log: /var/log/mina/deploy.log"
+            )
         else:
             results.append(f"{target.alias}: passed candidate {version}")
             print(f"[{target.alias}] candidate {version} passed")
