@@ -42,7 +42,7 @@ jobs:
               repo: context.repo.repo,
               run_id: runId
             });
-            if (!run.path.includes(".github/workflows/candidate.yml@") ||
+            if (run.path !== ".github/workflows/candidate.yml" ||
                 run.event !== "workflow_run" ||
                 run.conclusion !== "success") {
               throw new Error("The requested run is not a successful candidate workflow");
