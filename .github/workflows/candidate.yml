@@ -297,7 +297,7 @@ jobs:
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
-          tags: tags: tag:github-actions,tag:ci
+          tags: tag:github-actions,tag:ci
 
       - name: Deploy candidate to the selected devices
         run: |
