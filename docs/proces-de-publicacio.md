@@ -33,11 +33,21 @@ Abans del primer merge que hagi de publicar un candidat:
    - Repository: `mina`
    - Workflow: `candidate.yml`
    - Environment: buit (el workflow no utilitza un GitHub Environment).
-3. Registra un segon Trusted Publisher amb el mateix owner i repositori, però amb el workflow `stable.yml` i sense environment. Aquest publicador només s'utilitza en la promoció manual d'un candidat que hagi passat la validació a totes les Pi.
+3. Registra un segon Trusted Publisher amb el mateix owner i repositori, el workflow `stable.yml` i l'environment `pypi`. Aquest publicador només s'utilitza en la promoció manual d'un candidat que hagi passat la validació a totes les Pi.
 4. Comprova que GitHub Actions està habilitat per al repositori i que el workflow `CI` és obligatori per als canvis a `master`. Els candidats només es publiquen després d'una CI correcta per a una PR de la mateixa repo o un `push` a `master`; les PRs de forks no tenen accés al flux privilegiat.
 5. Mantén activada la protecció de `master`; els workflows recuperen i construeixen exactament el commit validat per `CI`.
 
 La publicació utilitza OIDC (`id-token: write`) i PyPI Trusted Publishing. No cal crear ni emmagatzemar un token d'API de PyPI a GitHub Secrets. Els workflows consulten PyPI abans de pujar: un reintent només s'omet si el wheel publicat té el mateix SHA-256; si el contingut difereix, la publicació falla sense sobreescriure la versió.
+
+## Configurar la creació de tags i GitHub Releases
+
+El workflow estable utilitza una GitHub App per crear el tag i la GitHub Release amb un token d'instal·lació de curta durada:
+
+1. Crea una GitHub App i concedeix-li només el permís de repositori `Contents: Read and write` (el permís `Metadata: read` és obligatori per defecte).
+2. Instal·la l'App únicament al repositori `mnebot/mina` i genera una clau privada.
+3. A **Settings → Environments → pypi**, desa l'App ID com a variable `RELEASE_APP_ID` i la clau privada PEM com a secret `RELEASE_APP_PRIVATE_KEY`.
+
+El workflow limita el token d'instal·lació a `mnebot/mina` i l'utilitza només per crear el tag i el release. No desis la clau privada al repositori ni als logs.
 
 ## Configurar les Raspberry Pi
 
