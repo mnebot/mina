@@ -302,7 +302,7 @@ jobs:
       - name: Deploy candidate to the selected devices
         run: |
           set -euo pipefail
-          python scripts/deploy_candidate.py \
+          python -m scripts.deploy_candidate \
             --inventory "$RUNNER_TEMP/mina-targets.json" \
             --version "${{ needs.build_candidate.outputs.version }}" \
             --diagnostics-file "$RUNNER_TEMP/mina-deployment-diagnostics.txt"
