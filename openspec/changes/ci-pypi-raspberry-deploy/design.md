@@ -25,9 +25,9 @@ The repository is public. Device addresses and credentials therefore must not be
 
 Use three workflow phases:
 
-1. **CI** runs on pull requests and changes to `master`; it runs the existing regression suite, builds the distribution, and smoke-tests an installation of the built wheel.
-2. **Candidate distribution/deployment** runs after successful CI for same-repository pull requests and pushes to `master`. It derives a unique PEP 440 prerelease (`x.y.z.devN`), publishes that exact candidate to PyPI, and deploys it in the same workflow. Pull requests use the separate protected test-device inventory; pushes to `master` use the configured deployment inventory. Fork pull requests cannot enter the privileged candidate path. Candidate workflow logic must be present on the default branch before it can react to CI completion, so this initial pipeline change cannot candidate-deploy its own PR; later PRs can.
-3. **Stable promotion** is a manually dispatched workflow after a master candidate has passed deployment to all configured devices. The dispatch is the manual approval. It rebuilds the same source commit with its stable `x.y.z` version, publishes it to PyPI, creates the matching `vX.Y.Z` tag, and creates a GitHub Release containing installation instructions and links to PyPI and documentation. A PR candidate alone is never eligible for stable promotion; the merged master commit gets its own candidate and device validation first.
+1. **CI** runs on pull requests and pushes to `master`; it runs the existing regression suite, builds the distribution, and smoke-tests an installation of the built wheel. It can also be started manually.
+2. **Candidate distribution/deployment** runs after successful CI for same-repository pull requests and pushes to `master`. It derives a unique PEP 440 prerelease (`x.y.z.devN`), publishes that exact candidate to PyPI, and deploys it in the same workflow. Pull requests use the separate protected test-device inventory; pushes to `master` use the configured deployment inventory. An operator can also dispatch this workflow from `master`: it resolves the current `master` commit and uses the deployment inventory, while retaining the candidate build, wheel identity, and inventory validation checks. A manual candidate is recorded as `workflow_dispatch`, not as a CI `push`. Fork pull requests cannot enter the privileged candidate path. Candidate workflow logic must be present on the default branch before it can react to CI completion, so this initial pipeline change cannot candidate-deploy its own PR; later PRs can.
+3. **Stable promotion** is a manually dispatched workflow for a candidate created by a successful CI `push` to `master` and deployed to all configured devices. The dispatch is the manual approval. It rebuilds the same source commit with its stable `x.y.z` version, publishes it to PyPI, creates the matching `vX.Y.Z` tag, and creates a GitHub Release containing installation instructions and links to PyPI and documentation. PR candidates and manually dispatched candidates are not eligible for stable promotion; only a master push candidate gets the required source event and device validation record.
 
 This keeps each immutable candidate tied to a CI run. A failed candidate is not overwritten; a later CI run produces another unique prerelease. `pyproject.toml` must identify the next stable base version before a candidate is published. Retries must recognize an already-published candidate and verify/use that exact artifact rather than attempt to replace it.
 
@@ -35,7 +35,7 @@ Use PyPI Trusted Publishing/OIDC for publication instead of long-lived upload cr
 
 ### Keep the device inventory and access private
 
-Store the PR test inventory, production target inventory, and access credentials in protected GitHub configuration, not in the public repository. The candidate workflow selects the PR test inventory for same-repository pull requests and the production inventory for master candidates, validates it before connecting, and uses Tailscale private device access; no public SSH port is required. Each device is reported independently, but any failed master-candidate device blocks stable promotion.
+Store the PR test inventory, production target inventory, and access credentials in protected GitHub configuration, not in the public repository. The candidate workflow selects the PR test inventory for same-repository pull requests and the production inventory for push or manual master candidates, validates it before connecting, and uses Tailscale private device access; no public SSH port is required. Each device is reported independently, but any failed master-candidate device blocks stable promotion.
 
 ### Run the core behind a local resident service
 
@@ -53,7 +53,7 @@ After startup, verify the installed distribution version and submit a known text
 
 ### Keep failure details private while making them retrievable
 
-Retain full deployment/service logs on the device under `/var/log/mina/`. The workflow result prints the target alias, on-device log path, and retrieval instructions. Upload only a redacted diagnostic artifact to GitHub Actions; omit request/response contents, secrets, and real device addresses. This gives maintainers a downloadable failure report without exposing user text or tailnet details through the public repository.
+Retain full deployment/service logs on the device under `/var/log/mina/`. The workflow result prints the target alias and on-device log path, and surfaces remote command output with the target hostname redacted. Upload only a redacted diagnostic artifact to GitHub Actions; omit request/response contents, secrets, and real device addresses. This gives maintainers actionable failure detail without exposing user text or tailnet details through the public repository.
 
 ## Risks / Trade-offs
 

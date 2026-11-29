@@ -17,6 +17,10 @@ CI SHALL run the existing core regression suite and verify that the Python distr
 - **WHEN** any regression, build, or built-package smoke check fails
 - **THEN** CI reports failure and no candidate is eligible for publication or deployment
 
+#### Scenario: CI is manually dispatched
+- **WHEN** an operator manually starts CI for a selected branch
+- **THEN** CI runs the same regression, build, and built-package smoke checks for that ref
+
 ### Requirement: The published distribution has a distinct PyPI name
 The Python distribution published to PyPI SHALL be named `mina-voice-assistant` and SHALL continue to provide the `mina` import package.
 
@@ -43,6 +47,17 @@ After successful CI for a same-repository pull request or a push to `master`, th
 - **WHEN** a pull request from a fork passes CI
 - **THEN** no PyPI publishing or device-deployment job receives credentials or runs
 
+### Requirement: Manual candidate dispatch is limited to master
+The candidate flow SHALL allow manual dispatch only from `master`, resolve the current `master` commit, and retain the candidate build and package identity validations. A manually dispatched candidate SHALL NOT be eligible for stable promotion.
+
+#### Scenario: A candidate is manually dispatched from master
+- **WHEN** an operator manually dispatches the candidate workflow from `master`
+- **THEN** it builds the current `master` commit and publishes a unique prerelease after the existing candidate validations pass
+
+#### Scenario: A candidate is manually dispatched from another branch
+- **WHEN** an operator manually dispatches the candidate workflow from a ref other than `master`
+- **THEN** no candidate is published or deployed
+
 ### Requirement: Stable releases require a successful master candidate and manual dispatch
 The release flow SHALL publish a stable version and create its matching version tag only after a candidate built from a successful `master` push passes device validation and an operator manually dispatches the release. A PR candidate SHALL NOT be promotable.
 
@@ -53,6 +68,10 @@ The release flow SHALL publish a stable version and create its matching version 
 #### Scenario: Candidate validation fails or release is not dispatched
 - **WHEN** device validation fails or no manual release dispatch occurs
 - **THEN** no stable version or release tag is created
+
+#### Scenario: A manually dispatched candidate is submitted for promotion
+- **WHEN** an operator submits a manually dispatched candidate run to stable promotion
+- **THEN** the promotion workflow rejects it because it was not created by a successful CI push to `master`
 
 ### Requirement: Stable tags provide installation documentation
 Each stable version tag SHALL have user-facing release information that identifies the PyPI package, links to the published version and documentation, and explains how to install that version.

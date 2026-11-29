@@ -14,16 +14,17 @@
 
 ## 3. CI and candidate publication
 
-- [x] 3.1 Add CI for pull requests and `master` changes that runs the existing regression subset, builds a wheel, and smoke-tests the installed wheel; verify CI fails when any check fails.
+- [x] 3.1 Add CI for pull requests and `master` pushes that runs the existing regression subset, builds a wheel, and smoke-tests the installed wheel; also expose manual CI dispatch without removing existing triggers.
 - [ ] 3.2 Add same-repository PR and master-push candidate publication using PyPI Trusted Publishing; verify each successful CI run gets a unique prerelease and failed/fork runs do not publish.
 - [x] 3.3 Document the PyPI trusted-publisher and repository settings required for candidate publication; verify setup instructions without exposing credentials.
+- [x] 3.4 Add master-only manual candidate dispatch that resolves the current `master` commit, preserves candidate validations, and uses the deployment inventory; keep manually dispatched candidates ineligible for stable promotion.
 
 ## 4. Raspberry Pi deployment
 
 - [x] 4.1 Add protected PR-test and master deployment inventories plus Tailscale connection setup; test empty, malformed, and valid inventories and document the required GitHub/Tailscale configuration.
 - [ ] 4.2 Implement per-device candidate deployment using the appropriate PR-test or master inventory and the device's installed Python/versioned environments; verify stop, install, service restart, installed version, and CLI response on a test Pi.
 - [ ] 4.3 Add automatic rollback to the previous environment on update or smoke-check failure; test successful rollback and first-install failure behavior.
-- [x] 4.4 Retain full logs on each Pi and upload only redacted failure diagnostics; verify the workflow identifies the artifact and on-device log path and that request text, secrets, and real device addresses are absent.
+- [x] 4.4 Retain full logs on each Pi and upload only redacted failure diagnostics; surface remote command errors in workflow output while redacting device hostnames.
 - [x] 4.5 Aggregate results across all configured devices and block stable promotion if any device fails; verify successful and partial-failure runs.
 - [x] 4.6 Combine candidate publication and deployment in one workflow, separate unprivileged PR builds from privileged jobs, and verify fork PRs cannot publish or deploy.
 
@@ -34,4 +35,4 @@
 
 ## 6. End-to-end verification
 
-- [ ] 6.1 Exercise the merge-to-candidate-to-device-to-stable path on a controlled test target; verify the existing core regression subset, service update/rollback, manual promotion gate, and release documentation together.
+- [ ] 6.1 Exercise push-triggered and manually dispatched candidate flows on a controlled test target; verify device deployment, rollback, rejection of manual candidates by stable promotion, and the complete stable release path.

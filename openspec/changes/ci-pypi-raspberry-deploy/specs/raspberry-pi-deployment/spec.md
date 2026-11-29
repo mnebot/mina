@@ -6,8 +6,8 @@ Defines automatic deployment and verification of Mina prereleases on configured 
 
 ## ADDED Requirements
 
-### Requirement: PR and master candidates deploy to separate inventories
-After successful CI for a same-repository pull request or a push to `master`, the candidate workflow SHALL automatically deploy the published prerelease to the inventory appropriate to that event. Pull requests SHALL use a separate protected test-device inventory; master candidates SHALL use the protected deployment inventory.
+### Requirement: Candidates deploy to the inventory appropriate to their source
+After successful CI for a same-repository pull request or a push to `master`, the candidate workflow SHALL automatically deploy the published prerelease to the inventory appropriate to that event. Pull requests SHALL use a separate protected test-device inventory; push and manually dispatched master candidates SHALL use the protected deployment inventory. Manual candidate dispatches SHALL resolve the current `master` commit and SHALL not rely on `workflow_run` data.
 
 #### Scenario: A pull-request candidate and test inventory are available
 - **WHEN** a same-repository pull request passes CI and the protected test inventory contains configured devices
@@ -16,6 +16,10 @@ After successful CI for a same-repository pull request or a push to `master`, th
 #### Scenario: A master candidate and deployment inventory are available
 - **WHEN** a push to `master` passes CI and the protected deployment inventory contains configured devices
 - **THEN** the candidate workflow automatically deploys the prerelease to every device in the deployment inventory
+
+#### Scenario: A candidate is manually dispatched from master
+- **WHEN** an operator dispatches the candidate workflow from `master` and the protected deployment inventory contains configured devices
+- **THEN** the workflow resolves the current `master` commit, validates the deployment inventory, and deploys the candidate to every configured device
 
 #### Scenario: The device inventory is missing or invalid
 - **WHEN** deployment starts without a valid protected device inventory
@@ -66,11 +70,15 @@ If an update to an already configured device fails verification, deployment SHAL
 - **THEN** deployment reports failure and does not report the service as healthy
 
 ### Requirement: Failure diagnostics are accessible without exposing request data
-Deployment SHALL retain full device logs on the device, upload a redacted diagnostic artifact for failures, and identify the artifact and on-device log location in the workflow result.
+Deployment SHALL retain full device logs on the device, upload a redacted diagnostic artifact for failures, and identify the artifact and on-device log location in the workflow result. Remote command failure output SHALL be surfaced in the workflow log with device hostnames redacted.
 
 #### Scenario: A device deployment fails
 - **WHEN** deployment reports a device failure
 - **THEN** the workflow result identifies the redacted diagnostic artifact and the device log location without including submitted request text or secrets
+
+#### Scenario: A remote deployment command fails
+- **WHEN** the remote SSH or deployment command returns an error
+- **THEN** the workflow log includes its actionable output while replacing the device hostname with its inventory alias
 
 ### Requirement: Hardware integrations are not required for candidate verification
 Device verification SHALL exercise the installed service and text request/response contract without requiring audio, Hue, or other hardware adapters.
