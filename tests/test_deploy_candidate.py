@@ -22,7 +22,6 @@ def test_target_deployment_uses_tailscale_ssh_and_fixed_helper(monkeypatch) -> N
             "-n",
             "/usr/local/sbin/mina-deploy-candidate",
             "0.2.0.dev17",
-            "mina-deploy",
         ]
     ]
 

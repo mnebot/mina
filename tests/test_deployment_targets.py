@@ -49,7 +49,7 @@ def test_valid_inventory_parses_and_writes_private_json(tmp_path) -> None:
     assert json.loads(output.read_text(encoding="utf-8"))["devices"][0]["alias"] == "kitchen-pi"
 
 
-def test_duplicate_aliases_and_root_users_are_rejected() -> None:
+def test_duplicate_aliases_and_non_deploy_users_are_rejected() -> None:
     with pytest.raises(ValueError, match="unique"):
         parse_inventory(
             '{"devices":['
@@ -58,7 +58,7 @@ def test_duplicate_aliases_and_root_users_are_rejected() -> None:
             ']}'
         )
 
-    with pytest.raises(ValueError, match="non-root"):
+    with pytest.raises(ValueError, match="mina-deploy"):
         parse_inventory(
-            '{"devices":[{"alias":"pi-a","host":"pi-a.tailnet.ts.net","user":"root"}]}'
+            '{"devices":[{"alias":"pi-a","host":"pi-a.tailnet.ts.net","user":"mina"}]}'
         )

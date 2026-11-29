@@ -7,8 +7,8 @@ if [[ "${EUID}" -ne 0 ]]; then
 fi
 
 cli_user="${1:-}"
-if [[ -z "${cli_user}" ]] || ! id "${cli_user}" >/dev/null 2>&1; then
-    printf 'Usage: %s <existing-cli-user>\n' "$0" >&2
+if [[ "${cli_user}" != mina-deploy ]] || ! id mina-deploy >/dev/null 2>&1; then
+    printf 'Usage: %s mina-deploy\n' "$0" >&2
     exit 2
 fi
 
@@ -25,10 +25,15 @@ else
     usermod --gid mina mina
 fi
 
-usermod --append --groups mina "${cli_user}"
 install -d --owner root --group mina --mode 2750 \
     /opt/mina /opt/mina/versions
-install -d --owner mina --group mina --mode 0750 /var/log/mina
+install -d --owner root --group mina --mode 0750 /var/log/mina
+if [[ ! -e /var/log/mina/service.log ]]; then
+    install --owner root --group mina --mode 0660 /dev/null /var/log/mina/service.log
+fi
+if [[ ! -e /var/log/mina/deploy.log ]]; then
+    install --owner root --group mina --mode 0640 /dev/null /var/log/mina/deploy.log
+fi
 install --owner root --group root --mode 0644 \
     "${repo_root}/systemd/mina.service" /etc/systemd/system/mina.service
 
@@ -45,4 +50,4 @@ ln -sfn /opt/mina/current/bin/mina "${cli_path}"
 
 systemctl daemon-reload
 systemctl enable mina.service
-printf 'Mina service installed. Log out and back in for the %s group membership to apply.\n' "${cli_user}"
+printf 'Mina service installed for deployment account %s.\n' "${cli_user}"

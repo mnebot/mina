@@ -12,7 +12,6 @@ _HOSTNAME = re.compile(
     r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
     r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.?$"
 )
-_USERNAME = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 
 
 @dataclass(frozen=True)
@@ -71,10 +70,9 @@ def parse_inventory(raw: str) -> list[DeploymentTarget]:
             raise ValueError("target host must be a hostname or IP address")
         if (
             not isinstance(user, str)
-            or user == "root"
-            or _USERNAME.fullmatch(user) is None
+            or user != "mina-deploy"
         ):
-            raise ValueError("target user must be a non-root Linux account name")
+            raise ValueError("target user must be mina-deploy")
         aliases.add(alias)
         targets.append(DeploymentTarget(alias=alias, host=host, user=user))
     return targets

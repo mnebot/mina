@@ -28,7 +28,6 @@ def deploy_target(target: DeploymentTarget, version: str) -> None:
             "-n",
             "/usr/local/sbin/mina-deploy-candidate",
             version,
-            target.user,
         ]
     )
 
