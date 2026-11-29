@@ -6,6 +6,7 @@ on:
       - CI
     types:
       - completed
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,16 +18,23 @@ concurrency:
 jobs:
   build_candidate:
     if: >-
-      github.event.workflow_run.conclusion == 'success' &&
       (
+        github.event_name == 'workflow_dispatch' &&
+        github.ref == 'refs/heads/master'
+      ) ||
+      (
+        github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
         (
-          github.event.workflow_run.event == 'pull_request' &&
-          github.event.workflow_run.head_repository.full_name == github.repository &&
-          github.event.workflow_run.pull_requests[0].base.ref == 'master'
-        ) ||
-        (
-          github.event.workflow_run.event == 'push' &&
-          github.event.workflow_run.head_branch == 'master'
+          (
+            github.event.workflow_run.event == 'pull_request' &&
+            github.event.workflow_run.head_repository.full_name == github.repository &&
+            github.event.workflow_run.pull_requests[0].base.ref == 'master'
+          ) ||
+          (
+            github.event.workflow_run.event == 'push' &&
+            github.event.workflow_run.head_branch == 'master'
+          )
         )
       )
     runs-on: ubuntu-latest
@@ -36,43 +44,66 @@ jobs:
     outputs:
       version: ${{ steps.candidate.outputs.version }}
       commit: ${{ steps.commit.outputs.commit }}
+      source_event: ${{ steps.source.outputs.event }}
+      source_branch: ${{ steps.source.outputs.branch }}
     steps:
       - name: Resolve the validated source ref
         id: source
         uses: actions/github-script@v7
         with:
           script: |
-            const run = context.payload.workflow_run;
-            if (run.event === "pull_request") {
-              const associations = run.pull_requests;
-              if (!Array.isArray(associations) || associations.length !== 1) {
-                throw new Error("Expected exactly one pull request for the CI run");
+            if (context.eventName === "workflow_dispatch") {
+              if (context.ref !== "refs/heads/master") {
+                throw new Error("Manual candidate deployment is only allowed from master");
               }
-              const association = associations[0];
-              if (association.head.repo?.id !== run.head_repository?.id ||
-                  association.head.sha !== run.head_sha) {
-                throw new Error("The CI run does not match its pull-request association");
-              }
-              const { data: pullRequest } = await github.rest.pulls.get({
+              const { data: master } = await github.rest.git.getRef({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
-                pull_number: association.number
+                ref: "heads/master"
               });
-              if (pullRequest.state !== "open" ||
-                  pullRequest.base.ref !== "master" ||
-                  pullRequest.head.repo?.full_name !== `${context.repo.owner}/${context.repo.repo}` ||
-                  pullRequest.head.sha !== association.head.sha ||
-                  pullRequest.base.sha !== association.base.sha) {
-                throw new Error("The pull request changed after CI; wait for its latest CI run");
+              if (!/^[0-9a-f]{40}$/i.test(master.object.sha)) {
+                throw new Error("GitHub did not provide the current master commit");
               }
-              if (!/^[0-9a-f]{40}$/i.test(pullRequest.merge_commit_sha ?? "")) {
-                throw new Error("GitHub did not provide the validated pull-request merge commit");
-              }
-              core.setOutput("ref", pullRequest.merge_commit_sha);
-            } else if (run.event === "push" && run.head_branch === "master") {
-              core.setOutput("ref", run.head_sha);
+              core.setOutput("ref", master.object.sha);
+              core.setOutput("event", "workflow_dispatch");
+              core.setOutput("branch", "master");
             } else {
-              throw new Error("Unsupported CI event for candidate publication");
+              const run = context.payload.workflow_run;
+              if (run.event === "pull_request") {
+                const associations = run.pull_requests;
+                if (!Array.isArray(associations) || associations.length !== 1) {
+                  throw new Error("Expected exactly one pull request for the CI run");
+                }
+                const association = associations[0];
+                if (association.head.repo?.id !== run.head_repository?.id ||
+                    association.head.sha !== run.head_sha) {
+                  throw new Error("The CI run does not match its pull-request association");
+                }
+                const { data: pullRequest } = await github.rest.pulls.get({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  pull_number: association.number
+                });
+                if (pullRequest.state !== "open" ||
+                    pullRequest.base.ref !== "master" ||
+                    pullRequest.head.repo?.full_name !== `${context.repo.owner}/${context.repo.repo}` ||
+                    pullRequest.head.sha !== association.head.sha ||
+                    pullRequest.base.sha !== association.base.sha) {
+                  throw new Error("The pull request changed after CI; wait for its latest CI run");
+                }
+                if (!/^[0-9a-f]{40}$/i.test(pullRequest.merge_commit_sha ?? "")) {
+                  throw new Error("GitHub did not provide the validated pull-request merge commit");
+                }
+                core.setOutput("ref", pullRequest.merge_commit_sha);
+                core.setOutput("event", "pull_request");
+                core.setOutput("branch", run.head_branch);
+              } else if (run.event === "push" && run.head_branch === "master") {
+                core.setOutput("ref", run.head_sha);
+                core.setOutput("event", "push");
+                core.setOutput("branch", run.head_branch);
+              } else {
+                throw new Error("Unsupported CI event for candidate publication");
+              }
             }
 
       - name: Check out the validated source
@@ -245,8 +276,8 @@ jobs:
         env:
           CANDIDATE_VERSION: ${{ needs.build_candidate.outputs.version }}
           SOURCE_COMMIT: ${{ needs.build_candidate.outputs.commit }}
-          SOURCE_EVENT: ${{ github.event.workflow_run.event }}
-          SOURCE_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SOURCE_EVENT: ${{ needs.build_candidate.outputs.source_event }}
+          SOURCE_BRANCH: ${{ needs.build_candidate.outputs.source_branch }}
         with:
           script: |
             const deployment = await github.rest.repos.createDeployment({
@@ -285,7 +316,9 @@ jobs:
           --output "$RUNNER_TEMP/mina-targets.json"
 
       - name: Validate master deployment inventory
-        if: github.event.workflow_run.event == 'push'
+        if: >-
+          github.event_name == 'workflow_dispatch' ||
+          github.event.workflow_run.event == 'push'
         env:
           MINA_TARGETS_JSON: ${{ secrets.MINA_TARGETS_JSON }}
         run: >-

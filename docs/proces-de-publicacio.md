@@ -6,7 +6,7 @@ La distribució de PyPI es diu `mina-voice-assistant`; el nom d'import Python co
 
 1. A la primera PR del pròxim cicle de publicació, actualitza `project.version` a `pyproject.toml` amb la versió estable que es vol publicar, per exemple `0.1.1`.
 2. No incrementis aquesta versió base per cada merge. Mantingues-la fins que la versió estable s'aprovi i es publiqui.
-3. La CI valida cada PR. Després d'una PR de la mateixa repo validada, la pipeline publica un prerelease únic per provar-lo a les Pi de prova. Després del merge, la CI de `master` genera un altre prerelease únic i el desplega als dispositius configurats. Per exemple, `0.1.1.dev42` identifica el run 42 del workflow `Candidate and deploy`.
+3. La CI valida cada PR. Després d'una PR de la mateixa repo validada, la pipeline publica un prerelease únic per provar-lo a les Pi de prova. Després del merge, la CI de `master` genera un altre prerelease únic i el desplega als dispositius configurats. També es poden executar manualment `CI` o `Candidate and deploy` des de `master`; el candidat manual construeix el commit vigent de `master` i el desplega a les Pi de `MINA_TARGETS_JSON`. Per exemple, `0.1.1.dev42` identifica el run 42 del workflow `Candidate and deploy`.
 
 Les PR de forks no publiquen candidats ni despleguen; el workflow pot aparèixer a Actions amb els jobs privilegiats omesos. La primera PR que introdueix el workflow no el pot activar abans del merge: GitHub només permet que `workflow_run` escolti quan el workflow ja existeix a la branca per defecte. Després del merge, les PRs següents sí que poden executar el flux de candidat.
 
@@ -107,7 +107,7 @@ Abans del primer desplegament, prepara cada Raspberry Pi manualment com a admini
 
 **Estat de la Pi actual:** el compte `mina-deploy` ja existeix, però `sudo -l -U mina-deploy` no mostra permisos i falten `/usr/local/sbin/mina-deploy-candidate` i `/usr/local/lib/mina-deploy/scripts/deploy_remote.sh`. El bootstrap limitat dels passos anteriors encara s'ha de completar una vegada abans del proper run.
 
-En cada desplegament, el workflow selecciona `MINA_PR_TARGETS_JSON` per a una PR i `MINA_TARGETS_JSON` per a un push a `master`. Tots els inventaris han d'identificar l'usuari `mina-deploy`. El helper root-owned comprova que existeixin el compte i `mina.service`, que la unitat executi com a `mina:mina` des de `/opt/mina/current` i que els directoris de desplegament siguin vàlids; si falta un prerequisit, falla amb un error clar en lloc d'instal·lar o configurar el servei.
+En cada desplegament, el workflow selecciona `MINA_PR_TARGETS_JSON` per a una PR i `MINA_TARGETS_JSON` per a un push o una execució manual a `master`. Tots els inventaris han d'identificar l'usuari `mina-deploy`. El helper root-owned comprova que existeixin el compte i `mina.service`, que la unitat executi com a `mina:mina` des de `/opt/mina/current` i que els directoris de desplegament siguin vàlids; si falta un prerequisit, falla amb un error clar en lloc d'instal·lar o configurar el servei.
 
 El helper crea `/opt/mina/versions/mina` només si el venv encara no existeix; si ja hi és, el reutilitza i no el recrea. Instal·la `mina-voice-assistant==<versió candidata>` des de PyPI i fa que `/opt/mina/current` hi apunti abans de reiniciar `mina.service`. No instal·la systemd, no crea comptes i no fa smoke tests en cada run. Cada Pi necessita accés sortint HTTPS a PyPI. Els logs són a `/var/log/mina/deploy.log` i `/var/log/mina/service.log`.
 
@@ -117,7 +117,7 @@ El workflow valida l'inventari abans de connectar-se; un inventari absent, buit 
 
 Un candidat desplegat des d'una PR només valida el canvi en les Pi de prova i no es pot promocionar a stable. Després del merge, el workflow publica un nou candidat de `master` i el desplega a tots els dispositius de `MINA_TARGETS_JSON`. Quan aquests dispositius l'hagin validat, inicia manualment la pipeline de promoció per al commit provat. Aquesta publica la versió estable base (per exemple `0.1.1`), crea el tag `v0.1.1` i una GitHub Release amb els enllaços i les instruccions per als usuaris.
 
-Per iniciar la promoció, executa manualment `Promote stable release` a la branca `master` i indica l'ID del run de `Candidate and deploy` corresponent al candidat de `master`. El workflow rebutja candidats de PR, runs fallits/desconeguts o sense un resultat de desplegament exitós per a tots els dispositius. La creació del tag només publica la release estable; no inicia un altre desplegament a les Pi.
+Per iniciar la promoció, executa manualment `Promote stable release` a la branca `master` i indica l'ID del run de `Candidate and deploy` corresponent al candidat de `master`. Només és elegible un candidat originat en un `push` a `master`; un candidat creat per `workflow_dispatch` no és elegible, encara que desplegui amb èxit. El workflow rebutja candidats de PR, candidats manuals, runs fallits/desconeguts o sense un resultat de desplegament exitós per a tots els dispositius. La creació del tag només publica la release estable; no inicia un altre desplegament a les Pi.
 
 Instal·lació d'una versió estable concreta:
 
