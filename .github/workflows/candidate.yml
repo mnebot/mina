@@ -139,9 +139,13 @@ jobs:
               metadata = Parser().parsestr(
                   archive.read(metadata_files[0]).decode("utf-8")
               )
-          distribution = re.sub(r"[-_.]+", "-", metadata.get("Name", "")).lower()
+          distribution_name = metadata.get("Name")
+          distribution = re.sub(r"[-_.]+", "-", distribution_name or "").lower()
           if distribution != "mina-voice-assistant":
-              raise SystemExit("Wheel has an unexpected distribution name")
+              raise SystemExit(
+                  f"Wheel {wheels[0].name} has unexpected distribution name "
+                  f"{distribution_name!r}; expected 'mina-voice-assistant'"
+              )
           if metadata.get("Version") != sys.argv[1]:
               raise SystemExit("Wheel has an unexpected candidate version")
           PY
