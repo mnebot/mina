@@ -113,7 +113,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          python -m pip wheel source --no-deps --wheel-dir dist
+          python -m pip wheel ./source --no-deps --wheel-dir dist
 
       - name: Verify candidate wheel identity
         env:
