@@ -2,7 +2,13 @@ import json
 
 import pytest
 
-from scripts.deployment_targets import DeploymentTarget, parse_inventory, write_inventory
+from scripts.deployment_targets import (
+    DeploymentTarget,
+    _valid_host,
+    main,
+    parse_inventory,
+    write_inventory,
+)
 
 
 def test_empty_inventory_is_rejected() -> None:
@@ -62,3 +68,52 @@ def test_duplicate_aliases_and_non_deploy_users_are_rejected() -> None:
         parse_inventory(
             '{"devices":[{"alias":"pi-a","host":"pi-a.tailnet.ts.net","user":"mina"}]}'
         )
+
+
+@pytest.mark.parametrize(
+    "inventory",
+    [
+        "[]",
+        '{"extra":[]}',
+        '{"devices":{}}',
+        '{"devices":[{"alias":"pi-a","host":"bad host","user":"mina-deploy"}]}',
+        '{"devices":[{"alias":"pi-a","host":4,"user":"mina-deploy"}]}',
+        '{"devices":[{"alias":"pi-a","host":"pi-a.ts.net","user":4}]}',
+    ],
+)
+def test_inventory_rejects_invalid_shapes_and_fields(inventory: str) -> None:
+    with pytest.raises(ValueError):
+        parse_inventory(inventory)
+
+
+def test_ipv6_destination_is_bracketed_and_host_validation_is_strict() -> None:
+    target = DeploymentTarget("pi-a", "2001:db8::1", "mina-deploy")
+
+    assert target.ssh_destination == "mina-deploy@[2001:db8::1]"
+    assert _valid_host("pi-a.example.ts.net")
+    assert _valid_host("2001:db8::1")
+    assert not _valid_host("")
+    assert not _valid_host(None)
+    assert not _valid_host("bad host")
+
+
+def test_inventory_cli_requires_environment_variable(monkeypatch) -> None:
+    monkeypatch.setattr("sys.argv", ["deployment_targets", "--output", "targets.json"])
+    monkeypatch.delenv("MINA_TARGETS_JSON", raising=False)
+
+    with pytest.raises(SystemExit) as raised:
+        main()
+    assert raised.value.code == 2
+
+
+def test_inventory_cli_writes_targets(monkeypatch, tmp_path, capsys) -> None:
+    output = tmp_path / "targets.json"
+    monkeypatch.setattr("sys.argv", ["deployment_targets", "--output", str(output)])
+    monkeypatch.setenv(
+        "MINA_TARGETS_JSON",
+        '{"devices":[{"alias":"pi-a","host":"pi-a.ts.net","user":"mina-deploy"}]}',
+    )
+
+    assert main() == 0
+    assert json.loads(output.read_text(encoding="utf-8"))["devices"][0]["alias"] == "pi-a"
+    assert "Validated 1 deployment targets: pi-a" in capsys.readouterr().out

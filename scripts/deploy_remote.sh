@@ -98,6 +98,37 @@ fi
 "${venv_path}/bin/python" \
     "${pypi_retry_helper}" \
     "${version}"
+pip_attempt=1
+pip_max_attempts=6
+pip_retry_delay=15
+while true; do
+    if pip_output="$("${venv_path}/bin/python" -m pip install \
+        --disable-pip-version-check \
+        --no-cache-dir \
+        --pre \
+        --index-url https://pypi.org/simple \
+        "mina-voice-assistant==${version}" 2>&1)"; then
+        printf '%s\n' "${pip_output}"
+        break
+    else
+        pip_status=$?
+        printf '%s\n' "${pip_output}"
+    fi
+
+    if [[ "${pip_output}" != *"No matching distribution found for mina-voice-assistant==${version}"* ]]; then
+        exit "${pip_status}"
+    fi
+    if (( pip_attempt >= pip_max_attempts )); then
+        printf 'Candidate version %s is still unavailable after %s attempts.\n' \
+            "${version}" "${pip_max_attempts}"
+        exit "${pip_status}"
+    fi
+
+    printf 'Candidate version %s is not visible on PyPI yet; retrying in %s seconds (attempt %s/%s).\n' \
+        "${version}" "${pip_retry_delay}" "${pip_attempt}" "${pip_max_attempts}"
+    sleep "${pip_retry_delay}"
+    pip_attempt=$((pip_attempt + 1))
+done
 
 if [[ ! -L "${current_path}" ]]; then
     next_link="/opt/mina/current.next.$$"
