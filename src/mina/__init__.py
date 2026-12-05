@@ -2,6 +2,7 @@
 
 from mina.audio import AudioDevice, AudioDeviceError, JabraAudioCapture
 from mina.core import Core
+from mina.output import OutputDeliveryError, TeeTextOutput
 from mina.ports import TextInputPort, TextOutputPort
 from mina.voice import (
     AudioCapturePort,
@@ -23,11 +24,13 @@ __all__ = [
     "AudioPlaybackPort",
     "Core",
     "JabraAudioCapture",
+    "OutputDeliveryError",
     "QueuedSpeechOutput",
     "SpeechSynthesisPort",
     "SpeechRecognitionPort",
     "TextInputPort",
     "TextOutputPort",
+    "TeeTextOutput",
     "VoiceAdapterError",
     "VoiceInputPipeline",
     "VoiceOutputQueueFull",

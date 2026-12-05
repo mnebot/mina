@@ -1,4 +1,6 @@
+import json
 from threading import Event
+from pathlib import Path
 
 from mina.voice import VoiceRuntime
 
@@ -49,7 +51,10 @@ class RecordingPlayback:
         self.played.set()
 
 
-def test_voice_runtime_connects_input_core_and_spoken_output_in_order() -> None:
+def test_voice_runtime_connects_input_core_and_spoken_output_in_order(
+    tmp_path: Path,
+    capsys,
+) -> None:
     events: list[str] = []
     playback = RecordingPlayback(events)
     runtime = VoiceRuntime(
@@ -58,6 +63,7 @@ def test_voice_runtime_connects_input_core_and_spoken_output_in_order() -> None:
         RecordingSpeechRecognition(events),
         RecordingSpeechSynthesis(events),
         playback,
+        output_log_path=tmp_path / "voice.log",
     )
 
     try:
@@ -72,4 +78,9 @@ def test_voice_runtime_connects_input_core_and_spoken_output_in_order() -> None:
         "stt:ca",
         "tts:ca:He rebut: encén el llum",
         "playback",
+    ]
+    assert capsys.readouterr().out == "He rebut: encén el llum\n"
+    records = (tmp_path / "voice.log").read_text(encoding="utf-8").splitlines()
+    assert [json.loads(record)["response"] for record in records] == [
+        "He rebut: encén el llum"
     ]

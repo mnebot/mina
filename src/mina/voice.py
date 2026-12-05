@@ -1,9 +1,11 @@
 import logging
+from pathlib import Path
 from queue import Full, Queue
 from threading import Lock, Thread
 from typing import Callable, Optional, Protocol
 
 from mina.core import Core
+from mina.output import TeeTextOutput
 from mina.ports import TextInputPort, TextOutputPort
 
 
@@ -143,6 +145,7 @@ class VoiceRuntime:
         speech_synthesis: SpeechSynthesisPort,
         audio_playback: AudioPlaybackPort,
         *,
+        output_log_path: Optional[Path] = None,
         queue_capacity: int = 4,
         error_handler: Optional[Callable[[VoiceAdapterError], None]] = None,
     ) -> None:
@@ -156,7 +159,7 @@ class VoiceRuntime:
             audio,
             wake_word,
             speech_recognition,
-            Core(self._output),
+            Core(TeeTextOutput(self._output, log_path=output_log_path)),
         )
 
     def process_once(self) -> bool:

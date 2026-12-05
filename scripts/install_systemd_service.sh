@@ -28,6 +28,7 @@ fi
 install -d --owner root --group mina --mode 2750 \
     /opt/mina /opt/mina/versions
 install -d --owner root --group mina --mode 0750 /var/log/mina
+install -d --owner mina --group mina --mode 0750 /var/log/mina/output
 if [[ ! -e /var/log/mina/service.log ]]; then
     install --owner root --group mina --mode 0660 /dev/null /var/log/mina/service.log
 fi

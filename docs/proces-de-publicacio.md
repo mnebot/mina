@@ -130,6 +130,8 @@ En cada desplegament, el workflow selecciona `MINA_PR_TARGETS_JSON` per a una PR
 
 El helper crea `/opt/mina/versions/mina` només si el venv encara no existeix; si ja hi és, el reutilitza i no el recrea. Instal·la `mina-voice-assistant==<versió candidata>` des de PyPI, reintentant cada 15 segons durant un màxim de 2 minuts, i fa que `/opt/mina/current` hi apunti abans de reiniciar `mina.service`. Si la instal·lació continua fallant, el desplegament s'atura abans de canviar l'enllaç o reiniciar el servei. No instal·la systemd, no crea comptes i no fa smoke tests en cada run. Cada Pi necessita accés sortint HTTPS a PyPI. Els logs són a `/var/log/mina/deploy.log` i `/var/log/mina/service.log`.
 
+Les respostes del Core també s'escriuen a `/var/log/mina/output/mina.log`. La unitat systemd configura `MINA_OUTPUT_LOG_PATH` i l'instal·lador crea `/var/log/mina/output` com a `mina:mina` amb mode `0750`; això permet la rotació sense fer escrivible per `mina` el directori pare. El log de respostes és UTF-8, rotat als 5 MiB amb tres còpies, i els fitxers nous tenen mode `0600`. L'`stdout` del servei continua a `/var/log/mina/service.log`. En execucions fora de systemd, el valor per defecte és `logs/mina.log`; es pot canviar amb `MINA_OUTPUT_LOG_PATH`.
+
 El workflow valida l'inventari abans de connectar-se; un inventari absent, buit o invàlid falla sense iniciar cap connexió. La connexió usa Tailscale SSH i no necessita cap clau SSH privada ni `known_hosts` a GitHub Secrets. Els artefactes públics només identifiquen dispositius pel seu àlies, mai pel nom DNS ni per l'adreça real. Protegeix `master` i limita qui pot executar workflows perquè els secrets només s'utilitzin amb codi revisat.
 
 ## Promoció estable
