@@ -1,4 +1,4 @@
-from queue import Empty, Queue
+from queue import Queue
 from threading import Event
 
 import pytest
@@ -100,12 +100,7 @@ def test_speech_and_playback_failures_are_reported_and_worker_continues() -> Non
     try:
         output.send("synthesis failure")
         output.send("playback failure")
-        errors: list[VoiceAdapterError] = []
-        for _ in range(2):
-            try:
-                errors.append(reported.get(timeout=2))
-            except Empty as error:
-                pytest.fail(f"Expected adapter error was not reported: {error}")
+        errors = [reported.get(timeout=2) for _ in range(2)]
         assert [str(error) for error in errors] == [
             "synthesis failed",
             "playback failed",
