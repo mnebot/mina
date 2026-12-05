@@ -4,9 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mina-voice-assistant"
-version = "0.1.1"
+version = "0.1.2"
 description = "Lightweight core for a multilingual home voice assistant."
 dependencies = []
+
+[project.urls]
+Source = "https://github.com/mnebot/mina"
+Quality = "https://sonarcloud.io/project/overview?id=mnebot_mina"
 
 [project.scripts]
 mina = "mina.cli:main"
