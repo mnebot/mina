@@ -4,3 +4,7 @@ __pycache__/
 .venv/
 .lock-check-venv/
 *.egg-info/
+/build/
+.coverage
+.coverage.*
+coverage.xml

@@ -4,11 +4,17 @@ La distribució de PyPI es diu `mina-voice-assistant`; el nom d'import Python co
 
 ## Preparar el cicle de versió
 
-1. A la primera PR del pròxim cicle de publicació, actualitza `project.version` a `pyproject.toml` amb la versió estable que es vol publicar, per exemple `0.1.1`.
+1. A la primera PR del pròxim cicle de publicació, actualitza `project.version` a `pyproject.toml` amb la versió estable que es vol publicar, per exemple `0.1.2`.
 2. No incrementis aquesta versió base per cada merge. Mantingues-la fins que la versió estable s'aprovi i es publiqui.
-3. La CI valida cada PR. Després d'una PR de la mateixa repo validada, la pipeline publica un prerelease únic per provar-lo a les Pi de prova. Després del merge, la CI de `master` genera un altre prerelease únic i el desplega als dispositius configurats. També es poden executar manualment `CI` o `Candidate and deploy` des de `master`; el candidat manual construeix el commit vigent de `master` i el desplega a les Pi de `MINA_TARGETS_JSON`. Per exemple, `0.1.1.dev42` identifica el run 42 del workflow `Candidate and deploy`.
+3. La CI valida cada PR i n'analitza el codi amb SonarCloud. Després d'una PR de la mateixa repo validada, la pipeline publica un prerelease únic per provar-lo a les Pi de prova. Després del merge, la CI de `master` genera un altre prerelease únic i el desplega als dispositius configurats. També es poden executar manualment `CI` o `Candidate and deploy` des de `master`; el candidat manual construeix el commit vigent de `master` i el desplega a les Pi de `MINA_TARGETS_JSON`. Per exemple, `0.1.2.dev42` identifica el run 42 del workflow `Candidate and deploy`.
 
-Les PR de forks no publiquen candidats ni despleguen; el workflow pot aparèixer a Actions amb els jobs privilegiats omesos. La primera PR que introdueix el workflow no el pot activar abans del merge: GitHub només permet que `workflow_run` escolti quan el workflow ja existeix a la branca per defecte. Després del merge, les PRs següents sí que poden executar el flux de candidat.
+Les PR de forks no publiquen candidats ni despleguen; l'anàlisi SonarCloud també s'omet perquè GitHub no concedeix permisos OIDC als workflows de forks. El workflow pot aparèixer a Actions amb els jobs privilegiats omesos. La primera PR que introdueix el workflow no el pot activar abans del merge: GitHub només permet que `workflow_run` escolti quan el workflow ja existeix a la branca per defecte. Després del merge, les PRs següents sí que poden executar el flux de candidat.
+
+## Anàlisi de qualitat amb SonarCloud
+
+La CI utilitza OIDC secretless per autenticar-se a SonarCloud; no cal desar cap token a GitHub. El projecte ha d'estar vinculat a `mnebot/mina` i l'organització SonarCloud ha de tenir activada l'anàlisi secretless per a GitHub Actions. Les proves generen `coverage.xml`, que SonarCloud importa juntament amb l'anàlisi de `src/` i `tests/`; les sortides generades de `build/` i `dist/` queden excloses.
+
+Els resultats es poden consultar al [projecte de Mina a SonarCloud](https://sonarcloud.io/project/overview?id=mnebot_mina). Cada GitHub Release estable enllaça l'anàlisi i el commit provat; les metadades publicades a PyPI també inclouen l'enllaç de qualitat.
 
 ## Reintents i prereleases
 
@@ -18,7 +24,7 @@ Les PR de forks no publiquen candidats ni despleguen; el workflow pot aparèixer
 - Un prerelease concret es pot instal·lar així:
 
   ```sh
-  python -m pip install --pre mina-voice-assistant==0.1.1.dev42
+  python -m pip install --pre mina-voice-assistant==0.1.2.dev42
   ```
 
 El workflow combinat de candidat i desplegament instal·la exactament el prerelease creat per aquell run, no `latest`.
@@ -125,14 +131,14 @@ El workflow valida l'inventari abans de connectar-se; un inventari absent, buit 
 
 ## Promoció estable
 
-Un candidat desplegat des d'una PR només valida el canvi en les Pi de prova i no es pot promocionar a stable. Després del merge, el workflow publica un nou candidat de `master` i el desplega a tots els dispositius de `MINA_TARGETS_JSON`. Quan aquests dispositius l'hagin validat, inicia manualment la pipeline de promoció per al commit provat. Aquesta publica la versió estable base (per exemple `0.1.1`), crea el tag `v0.1.1` i una GitHub Release amb els enllaços i les instruccions per als usuaris.
+Un candidat desplegat des d'una PR només valida el canvi en les Pi de prova i no es pot promocionar a stable. Després del merge, el workflow publica un nou candidat de `master` i el desplega a tots els dispositius de `MINA_TARGETS_JSON`. Quan aquests dispositius l'hagin validat, inicia manualment la pipeline de promoció per al commit provat. Aquesta publica la versió estable base (per exemple `0.1.2`), crea el tag `v0.1.2` i una GitHub Release amb els enllaços i les instruccions per als usuaris.
 
 Per iniciar la promoció, executa manualment `Promote stable release` a la branca `master` i indica l'ID del run de `Candidate and deploy` corresponent al candidat de `master`. Només és elegible un candidat originat en un `push` a `master`; un candidat creat per `workflow_dispatch` no és elegible, encara que desplegui amb èxit. El workflow rebutja candidats de PR, candidats manuals, runs fallits/desconeguts o sense un resultat de desplegament exitós per a tots els dispositius. La creació del tag només publica la release estable; no inicia un altre desplegament a les Pi.
 
 Instal·lació d'una versió estable concreta:
 
 ```sh
-python -m pip install mina-voice-assistant==0.1.1
+python -m pip install mina-voice-assistant==0.1.2
 ```
 
 Després de la promoció, la primera PR del cicle següent incrementa la versió base de `pyproject.toml` una vegada més.
