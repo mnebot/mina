@@ -4,11 +4,13 @@
 
 **Llegeix-ho en:** [Català](Read.ca.md) · [English](Read.en.md) · [Español](Read.es.md) · [Français](Read.fr.md) · [Deutsch](Read.de.md) · [Italiano](Read.it.md) · [Português](Read.pt.md) · [Nederlands](Read.nl.md)
 
+**Missió de Mina:** Memòria familiar en evolució: valor comunitari sense renunciar a la intimitat. El blau de la confiança, la calma i l'estabilitat.
+
 Aquest projecte descriu el desplegament d'un ecosistema domòtic local sobre una Raspberry Pi amb un assistent de veu multilingüe.
 
 ## Origen del nom Mina
 
-**Mina** té arrel germànica antiga en *minna*, que significa «memòria», «afecte» o «record». També està present en altres llengües: en persa, *mīnā* es relaciona amb «llum» o «vidre blau», i en japonès, *mina* significa «tothom» o «tots junts».
+**Mina** té arrel germànica antiga en *minna*, que significa «memòria», «afecte» o «record». En català, també pot significar «galeria subterrània», com una *mina d'aigua* per conduir aigua. També està present en altres llengües: en persa, *mīnā* es relaciona amb «llum» o «vidre blau», i en japonès, *mina* significa «tothom» o «tots junts».
 
 Aquestes interpretacions simbolitzen una **memòria compartida i comunitat**, valors coherents amb un assistent que acompanya i dona suport a la vida quotidiana de la llar.
 
