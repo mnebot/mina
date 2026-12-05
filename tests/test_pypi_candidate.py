@@ -7,6 +7,7 @@ import pytest
 
 from scripts.check_pypi_candidate import (
     candidate_upload_required,
+    main,
     published_candidate_sha256,
 )
 
@@ -101,3 +102,71 @@ def test_invalid_pypi_metadata_fails_explicitly(monkeypatch) -> None:
 
     with pytest.raises(ValueError, match="invalid metadata"):
         published_candidate_sha256("0.2.0.dev1", "expected.whl")
+
+
+def test_published_candidate_missing_digest_fails(monkeypatch) -> None:
+    response = BytesIO(
+        json.dumps({"urls": [{"filename": "expected.whl", "digests": {}}]}).encode()
+    )
+    monkeypatch.setattr(
+        "scripts.check_pypi_candidate.urlopen",
+        lambda *_args, **_kwargs: response,
+    )
+
+    with pytest.raises(ValueError, match="no SHA-256 digest"):
+        published_candidate_sha256("0.2.0.dev1", "expected.whl")
+
+
+def test_published_candidate_rejects_duplicate_wheels(monkeypatch) -> None:
+    response = BytesIO(
+        json.dumps(
+            {
+                "urls": [
+                    {"filename": "expected.whl", "digests": {"sha256": "a" * 64}},
+                    {"filename": "expected.whl", "digests": {"sha256": "a" * 64}},
+                ]
+            }
+        ).encode()
+    )
+    monkeypatch.setattr(
+        "scripts.check_pypi_candidate.urlopen",
+        lambda *_args, **_kwargs: response,
+    )
+
+    with pytest.raises(ValueError, match="exactly one"):
+        published_candidate_sha256("0.2.0.dev1", "expected.whl")
+
+
+def test_published_candidate_propagates_non_404_http_errors(monkeypatch) -> None:
+    def fail(*_args, **_kwargs):
+        raise HTTPError("url", 503, "Unavailable", None, None)
+
+    monkeypatch.setattr("scripts.check_pypi_candidate.urlopen", fail)
+
+    with pytest.raises(HTTPError) as raised:
+        published_candidate_sha256("0.2.0.dev1", "expected.whl")
+    assert raised.value.code == 503
+
+
+def test_pypi_candidate_cli_writes_github_output(monkeypatch, tmp_path, capsys) -> None:
+    output = tmp_path / "github-output"
+    monkeypatch.setattr(
+        "scripts.check_pypi_candidate.candidate_upload_required",
+        lambda _version, _wheel: False,
+    )
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "check_pypi_candidate",
+            "--version",
+            "0.2.0.dev1",
+            "--wheel",
+            str(tmp_path / "wheel.whl"),
+            "--github-output",
+            str(output),
+        ],
+    )
+
+    assert main() == 0
+    assert output.read_text(encoding="utf-8") == "upload=false\n"
+    assert capsys.readouterr().out == "upload=false\n"

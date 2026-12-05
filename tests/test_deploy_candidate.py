@@ -2,7 +2,13 @@ import subprocess
 
 import pytest
 
-from scripts.deploy_candidate import deploy_inventory, deploy_target
+from scripts.deploy_candidate import (
+    _failure_detail,
+    _run,
+    deploy_inventory,
+    deploy_target,
+    main,
+)
 from scripts.deployment_targets import DeploymentTarget
 
 
@@ -114,3 +120,86 @@ def test_deployment_rejects_stable_version_before_connecting(monkeypatch) -> Non
             DeploymentTarget("kitchen-pi", "pi.tailnet.ts.net", "mina-deploy"),
             "0.2.0",
         )
+
+
+def test_run_uses_checked_textual_subprocess(monkeypatch) -> None:
+    calls = []
+    monkeypatch.setattr(
+        "scripts.deploy_candidate.subprocess.run",
+        lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
+
+    _run(["tailscale", "ssh"])
+
+    assert calls == [
+        (
+            (["tailscale", "ssh"],),
+            {
+                "stdout": subprocess.PIPE,
+                "stderr": subprocess.PIPE,
+                "check": True,
+                "text": True,
+            },
+        )
+    ]
+
+
+def test_failure_detail_redacts_host_and_destination() -> None:
+    target = DeploymentTarget("kitchen-pi", "pi.private.ts.net", "mina-deploy")
+    error = subprocess.CalledProcessError(
+        1,
+        ["tailscale"],
+        output="failed for mina-deploy@pi.private.ts.net",
+        stderr="host pi.private.ts.net is unreachable",
+    )
+
+    detail = _failure_detail(target, error)
+
+    assert "kitchen-pi" in detail
+    assert "pi.private.ts.net" not in detail
+    assert "mina-deploy@" not in detail
+
+
+def test_failure_detail_falls_back_to_status_or_os_error() -> None:
+    target = DeploymentTarget("kitchen-pi", "pi.ts.net", "mina-deploy")
+    no_output = subprocess.CalledProcessError(7, ["tailscale"])
+    os_error = OSError("message")
+    os_error.strerror = "permission denied"
+
+    assert _failure_detail(target, no_output) == "remote command exited with status 7"
+    assert _failure_detail(target, os_error) == (
+        "could not start deployment command: permission denied"
+    )
+    assert _failure_detail(target, RuntimeError("other")) == "other"
+
+
+def test_deployment_records_os_error_and_returns_failure(monkeypatch, tmp_path) -> None:
+    target = DeploymentTarget("kitchen-pi", "pi.ts.net", "mina-deploy")
+
+    def deployment_fails(*_args):
+        raise FileNotFoundError("missing")
+
+    monkeypatch.setattr("scripts.deploy_candidate.deploy_target", deployment_fails)
+    diagnostics = tmp_path / "diagnostics.txt"
+
+    assert deploy_inventory([target], "0.2.0.dev1", diagnostics) is False
+    assert diagnostics.read_text(encoding="utf-8").startswith("kitchen-pi: failed")
+
+
+def test_deploy_candidate_cli_reports_invalid_inventory(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "deploy_candidate",
+            "--inventory",
+            "missing.json",
+            "--version",
+            "0.2.0.dev1",
+            "--diagnostics-file",
+            "out",
+        ],
+    )
+
+    with pytest.raises(SystemExit) as raised:
+        main()
+    assert raised.value.code == 2
