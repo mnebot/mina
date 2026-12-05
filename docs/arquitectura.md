@@ -52,12 +52,14 @@ En la primera entrega (US-02), el core ofereix un port d'entrada per rebre una p
 
 ### 4.2. Adaptadors d'entrada (Driving Adapters)
 
-- **Jabra Audio + WakeWord + STT Adapter:** Captura àudio amb el **Jabra SPEAK 510 USB** via ALSA, detecta la paraula d'activació (p. ex. *openWakeWord*) i envia la captura a STT en català (local en equips potents o remot via Wyoming en RPi 3).
+- **Jabra Audio + WakeWord + STT Adapter:** Captura un segment d'àudio del **Jabra SPEAK 510 USB**, comprova la paraula d'activació i, si es detecta, envia el segment a STT en català. El contracte actual exposa `AudioCapturePort.capture()`, `WakeWordPort.is_detected(audio)` i `SpeechRecognitionPort.transcribe(audio, language="ca")`; `VoiceInputPipeline` envia el text reconegut al port d'entrada existent del core. Les implementacions concretes d'àudio, wake word i STT es vinculen com a adaptadors i no queden fixades pel core.
+
+  La captura del Jabra es configura amb `JabraAudioCapture(audio_backend, device_name="Jabra SPEAK 510")`. El backend injectable ha d'enumerar dispositius i obrir una entrada; el nom es compara sense distingir majúscules i minúscules. Si no hi ha cap coincidència, n'hi ha més d'una o falla l'obertura, es genera `AudioDeviceError` en lloc de seleccionar un altre dispositiu.
 - **Altres entrades (extensibles):** CLI, API/webhook, botons o integració amb Home Assistant.
 
 ### 4.3. Adaptadors de sortida (Driven Adapters)
 
-- **TTS + Jabra Playback Adapter:** Genera la resposta en català (p. ex. Piper) i la reprodueix per l'altaveu del Jabra.
+- **TTS + Jabra Playback Adapter:** `QueuedSpeechOutput` implementa `TextOutputPort` i processa la síntesi en català i el playback mitjançant un worker, sense bloquejar `send()`. Rep un `SpeechSynthesisPort` i un `AudioPlaybackPort`; la cua és limitada (per defecte, quatre respostes) i `close()` espera que el worker acabi. La cua plena genera `VoiceOutputQueueFull`; els errors d'adaptador `VoiceAdapterError` s'envien a `error_handler` o al registre operatiu per defecte.
 - **Radio Adapter:** Resol el nom de l'emissora a la seva font/stream i en controla la reproducció.
 - **Hue Adapter:** Executa accions d'encesa, apagada, intensitat i regulació sobre llums/zones Philips Hue.
 - **Spotify Adapter:** Inicia reproducció del contingut sol·licitat a Spotify.
