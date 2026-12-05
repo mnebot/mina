@@ -4,9 +4,6 @@ on:
   pull_request:
     branches:
       - master
-  push:
-    branches:
-      - master
   workflow_dispatch:
 
 permissions:
@@ -33,7 +30,10 @@ jobs:
         run: python -m pip install -r requirements-dev.txt
 
       - name: Run regression tests
-        run: python -m pytest --cov=mina --cov-report=xml:coverage.xml
+        run: |
+          python -m pytest --cov --cov-report=xml:coverage.xml
+          python -m coverage report --include="src/mina/*" --fail-under=80
+          python -m coverage report --include="scripts/*" --fail-under=80
 
       - name: Authenticate SonarCloud analysis
         if: >-

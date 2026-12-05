@@ -88,7 +88,7 @@ Abans del primer desplegament, prepara cada Raspberry Pi manualment com a admini
    sudo ln -sfn /usr/local/lib/mina-deploy/scripts/deploy_remote.sh /usr/local/sbin/mina-deploy-candidate
    ```
 
-   Actualitza manualment aquests fitxers root-owned quan canviï el helper.
+   El helper és una còpia root-owned independent del checkout. Quan canviï `deploy_remote.sh`, torna a executar la comanda `sudo install ...` a cada Pi abans del següent desplegament.
 4. Crea la regla sudoers amb `sudo visudo -f /etc/sudoers.d/mina-deploy`:
 
    ```sudoers
@@ -131,7 +131,7 @@ El workflow valida l'inventari abans de connectar-se; un inventari absent, buit 
 
 ## Promoció estable
 
-Un candidat desplegat des d'una PR només valida el canvi en les Pi de prova i no es pot promocionar a stable. Després del merge, el workflow publica un nou candidat de `master` i el desplega a tots els dispositius de `MINA_TARGETS_JSON`. Quan aquests dispositius l'hagin validat, inicia manualment la pipeline de promoció per al commit provat. Aquesta publica la versió estable base (per exemple `0.1.2`), crea el tag `v0.1.2` i una GitHub Release amb els enllaços i les instruccions per als usuaris.
+Un candidat desplegat des d'una PR només valida el canvi en les Pi de prova i no es pot promocionar a stable. Després del merge, el workflow publica un nou candidat de `master` i el desplega a tots els dispositius de `MINA_TARGETS_JSON`. Quan aquests dispositius l'hagin validat, inicia manualment la pipeline de promoció per al commit provat. Aquesta publica la versió estable base (per exemple `0.1.2`), afegeix a la descripció de PyPI un enllaç a la GitHub Release del tag `v0.1.2` i crea un tag anotat i una GitHub Release amb les notes de canvis generades respecte del tag anterior.
 
 Per iniciar la promoció, executa manualment `Promote stable release` a la branca `master` i indica l'ID del run de `Candidate and deploy` corresponent al candidat de `master`. Només és elegible un candidat originat en un `push` a `master`; un candidat creat per `workflow_dispatch` no és elegible, encara que desplegui amb èxit. El workflow rebutja candidats de PR, candidats manuals, runs fallits/desconeguts o sense un resultat de desplegament exitós per a tots els dispositius. La creació del tag només publica la release estable; no inicia un altre desplegament a les Pi.
 

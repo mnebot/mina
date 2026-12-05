@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 
 from mina import cli
-from mina.protocol import decode_response, encode_request, process_request
-from mina.service import serve
+from mina.protocol import MAX_MESSAGE_BYTES, decode_response, encode_request, process_request
+from mina.service import _remove_stale_socket, main as service_main, serve
 
 
 def test_service_processes_text_through_core() -> None:
@@ -23,6 +23,41 @@ def test_service_rejects_malformed_requests_without_echoing_them() -> None:
 
     assert json.loads(response) == {"error": "Invalid request"}
     assert b"private text" not in response
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        b"x" * (MAX_MESSAGE_BYTES + 1),
+        b'{"text":"missing newline"}',
+        b"\xff\n",
+        b"{invalid\n",
+        b"[]\n",
+        b'{"text":1}\n',
+    ],
+)
+def test_service_rejects_invalid_request_shapes(message: bytes) -> None:
+    assert json.loads(process_request(message)) == {"error": "Invalid request"}
+
+
+def test_encode_request_rejects_oversized_text() -> None:
+    with pytest.raises(ValueError, match="too large"):
+        encode_request("x" * MAX_MESSAGE_BYTES)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        b"\xff",
+        b"{invalid",
+        b"[]",
+        b'{"error":"unavailable"}',
+        b'{"response":1}',
+    ],
+)
+def test_decode_response_rejects_invalid_responses(message: bytes) -> None:
+    with pytest.raises(RuntimeError):
+        decode_response(message)
 
 
 def test_operational_logs_do_not_include_request_or_response_text(caplog) -> None:
@@ -58,6 +93,225 @@ def test_cli_reports_unavailable_service(monkeypatch, capsys) -> None:
     captured = capsys.readouterr()
     assert "socket is unavailable" in captured.err
     assert captured.out == ""
+
+
+def test_cli_sends_and_prints_response(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(cli, "send_text", lambda *_args: "response")
+    monkeypatch.setattr(sys, "argv", ["mina", "hello"])
+
+    assert cli.main() == 0
+    assert capsys.readouterr().out == "response\n"
+
+
+def test_cli_reports_invalid_service_response(monkeypatch, capsys) -> None:
+    def invalid_response(*_args):
+        raise ValueError("invalid response")
+
+    monkeypatch.setattr(cli, "send_text", invalid_response)
+    monkeypatch.setattr(sys, "argv", ["mina", "hello"])
+
+    assert cli.main() == 1
+    assert "invalid response" in capsys.readouterr().err
+
+
+def test_send_text_rejects_platforms_without_unix_sockets(monkeypatch) -> None:
+    monkeypatch.delattr(socket, "AF_UNIX", raising=False)
+
+    with pytest.raises(RuntimeError, match="not supported"):
+        cli.send_text("hello")
+
+
+def test_send_text_rejects_closed_connection(monkeypatch, tmp_path) -> None:
+    class ClosedSocket:
+        def __init__(self, *_args) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            pass
+
+        def connect(self, _address: str) -> None:
+            pass
+
+        def sendall(self, _message: bytes) -> None:
+            pass
+
+        def makefile(self, _mode: str):
+            from io import BytesIO
+
+            return BytesIO(b"")
+
+    monkeypatch.setattr(socket, "AF_UNIX", 1, raising=False)
+    monkeypatch.setattr(socket, "socket", ClosedSocket)
+
+    with pytest.raises(RuntimeError, match="closed the connection"):
+        cli.send_text("hello", tmp_path / "mina.sock")
+
+
+def test_remove_stale_socket_rejects_non_socket_path(tmp_path) -> None:
+    socket_path = tmp_path / "not-a-socket"
+    socket_path.write_text("data", encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="not a socket"):
+        _remove_stale_socket(socket_path)
+
+
+def test_remove_stale_socket_unlinks_refused_socket(monkeypatch, tmp_path) -> None:
+    socket_path = tmp_path / "stale.sock"
+    socket_path.write_text("", encoding="utf-8")
+
+    class Probe:
+        def connect(self, _address: str) -> None:
+            raise ConnectionRefusedError
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr("mina.service.stat.S_ISSOCK", lambda _mode: True)
+    monkeypatch.setattr(socket, "AF_UNIX", 1, raising=False)
+    monkeypatch.setattr(socket, "socket", lambda *_args: Probe())
+
+    _remove_stale_socket(socket_path)
+
+    assert not socket_path.exists()
+
+
+def test_remove_stale_socket_rejects_active_socket(monkeypatch, tmp_path) -> None:
+    socket_path = tmp_path / "active.sock"
+    socket_path.write_text("", encoding="utf-8")
+
+    class Probe:
+        closed = False
+
+        def connect(self, _address: str) -> None:
+            pass
+
+        def close(self) -> None:
+            self.closed = True
+
+    probe = Probe()
+    monkeypatch.setattr("mina.service.stat.S_ISSOCK", lambda _mode: True)
+    monkeypatch.setattr(socket, "AF_UNIX", 1, raising=False)
+    monkeypatch.setattr(socket, "socket", lambda *_args: probe)
+
+    with pytest.raises(RuntimeError, match="already listening"):
+        _remove_stale_socket(socket_path)
+    assert probe.closed
+
+
+def test_service_main_runs_and_returns_success(monkeypatch) -> None:
+    monkeypatch.setattr(sys, "argv", ["mina-service", "--socket-path", "custom.sock"])
+    monkeypatch.setattr("mina.service.signal.signal", lambda *_args: None)
+    calls = []
+    monkeypatch.setattr("mina.service.serve", lambda *args, **kwargs: calls.append((args, kwargs)))
+
+    assert service_main() == 0
+    assert calls[0][0][0] == Path("custom.sock")
+
+
+@pytest.mark.parametrize("error", [OSError("socket error"), RuntimeError("runtime error")])
+def test_service_main_reports_startup_errors(monkeypatch, error) -> None:
+    monkeypatch.setattr(sys, "argv", ["mina-service"])
+    monkeypatch.setattr("mina.service.signal.signal", lambda *_args: None)
+
+    def fail_to_start(*_args, **_kwargs):
+        raise error
+
+    monkeypatch.setattr("mina.service.serve", fail_to_start)
+
+    with pytest.raises(SystemExit) as raised:
+        service_main()
+    assert raised.value.code == 1
+
+
+def test_serve_stops_after_accepting_request(monkeypatch, tmp_path) -> None:
+    socket_path = tmp_path / "mina.sock"
+    stop_event = threading.Event()
+    ready_event = threading.Event()
+    received = []
+
+    class Connection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            pass
+
+        def makefile(self, _mode: str):
+            from io import BytesIO
+
+            return BytesIO(encode_request("hello"))
+
+        def sendall(self, response: bytes) -> None:
+            received.append(response)
+
+    class Listener:
+        def bind(self, address: str) -> None:
+            Path(address).touch()
+
+        def listen(self) -> None:
+            pass
+
+        def settimeout(self, _timeout: float) -> None:
+            pass
+
+        def accept(self):
+            stop_event.set()
+            return Connection(), None
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(socket, "AF_UNIX", 1, raising=False)
+    monkeypatch.setattr(socket, "socket", lambda *_args: Listener())
+
+    serve(socket_path, stop_event=stop_event, ready_event=ready_event)
+
+    assert ready_event.is_set()
+    assert decode_response(received[0]) == "He rebut: hello"
+    assert not socket_path.exists()
+
+
+def test_serve_handles_timeout_and_cleans_up(monkeypatch, tmp_path) -> None:
+    socket_path = tmp_path / "mina.sock"
+    stop_event = threading.Event()
+
+    class Listener:
+        closed = False
+
+        def bind(self, address: str) -> None:
+            Path(address).touch()
+
+        def listen(self) -> None:
+            pass
+
+        def settimeout(self, _timeout: float) -> None:
+            pass
+
+        def accept(self):
+            stop_event.set()
+            raise socket.timeout
+
+        def close(self) -> None:
+            self.closed = True
+
+    listener = Listener()
+    monkeypatch.setattr(socket, "AF_UNIX", 1, raising=False)
+    monkeypatch.setattr(socket, "socket", lambda *_args: listener)
+
+    serve(socket_path, stop_event=stop_event)
+
+    assert listener.closed
+    assert not socket_path.exists()
+
+
+def test_serve_rejects_platform_without_unix_sockets(monkeypatch, tmp_path) -> None:
+    monkeypatch.delattr(socket, "AF_UNIX", raising=False)
+
+    with pytest.raises(RuntimeError, match="not supported"):
+        serve(tmp_path / "mina.sock")
 
 
 @pytest.mark.skipif(not hasattr(socket, "AF_UNIX"), reason="Unix sockets unavailable")
