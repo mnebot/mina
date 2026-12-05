@@ -12,7 +12,7 @@ Les PR de forks no publiquen candidats ni despleguen; l'anàlisi SonarCloud tamb
 
 ## Anàlisi de qualitat amb SonarCloud
 
-La CI utilitza OIDC secretless per autenticar-se a SonarCloud; no cal desar cap token a GitHub. El projecte ha d'estar vinculat a `mnebot/mina` i l'organització SonarCloud ha de tenir activada l'anàlisi secretless per a GitHub Actions. Les proves generen `coverage.xml`, que SonarCloud importa juntament amb l'anàlisi de `src/` i `tests/`; les sortides generades de `build/` i `dist/` queden excloses.
+La CI utilitza OIDC secretless per autenticar-se a SonarCloud; no cal desar cap token a GitHub. El projecte ha d'estar vinculat a `mnebot/mina` i l'organització SonarCloud ha de tenir activada l'anàlisi secretless per a GitHub Actions. SonarCloud determina automàticament l'abast de l'anàlisi; les sortides generades de `build/` i `dist/` queden excloses. Les proves generen `coverage.xml`, que SonarCloud importa durant l'anàlisi.
 
 Els resultats es poden consultar al [projecte de Mina a SonarCloud](https://sonarcloud.io/project/overview?id=mnebot_mina). Cada GitHub Release estable enllaça l'anàlisi i el commit provat; les metadades publicades a PyPI també inclouen l'enllaç de qualitat.
 
