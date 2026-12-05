@@ -25,6 +25,13 @@ umask 027
 exec >>/var/log/mina/deploy.log 2>&1
 printf 'Starting Mina candidate deployment: %s\n' "${version}"
 
+pypi_retry_helper=/usr/local/lib/mina-deploy/scripts/pypi_install_retry.py
+if [[ ! -f "${pypi_retry_helper}" || -L "${pypi_retry_helper}" ||
+    ! -O "${pypi_retry_helper}" ]]; then
+    printf 'Mina PyPI retry helper is missing or unsafe; install/update the deployment helpers.\n'
+    exit 1
+fi
+
 if ! command -v systemctl >/dev/null 2>&1; then
     printf 'Mina deployment prerequisite is missing: systemctl.\n'
     exit 1
@@ -88,6 +95,9 @@ if [[ ! -x "${venv_path}/bin/python" ]]; then
     exit 1
 fi
 
+"${venv_path}/bin/python" \
+    "${pypi_retry_helper}" \
+    "${version}"
 pip_attempt=1
 pip_max_attempts=6
 pip_retry_delay=15
