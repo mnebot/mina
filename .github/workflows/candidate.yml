@@ -49,7 +49,7 @@ jobs:
     steps:
       - name: Resolve the validated source ref
         id: source
-        uses: actions/github-script@v9.0.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             if (context.eventName === "workflow_dispatch") {
@@ -107,21 +107,21 @@ jobs:
             }
 
       - name: Check out the validated source
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.source.outputs.ref }}
           path: source
           persist-credentials: false
 
       - name: Check out trusted release helpers
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: master
           path: trusted
           persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@v7.1.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
 
@@ -188,7 +188,7 @@ jobs:
           echo "commit=$(git -C source rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Upload candidate wheel
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mina-candidate-wheel-${{ github.run_id }}
           path: dist/*.whl
@@ -204,13 +204,13 @@ jobs:
       id-token: write
     steps:
       - name: Check out trusted release helpers
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: master
           persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@v7.1.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
 
@@ -218,7 +218,7 @@ jobs:
         run: python -m pip install -r requirements-dev.txt
 
       - name: Download candidate wheel
-        uses: actions/download-artifact@v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: mina-candidate-wheel-${{ github.run_id }}
           path: dist/
@@ -238,7 +238,7 @@ jobs:
 
       - name: Publish candidate to PyPI
         if: steps.existing.outputs.upload == 'true'
-        uses: pypa/gh-action-pypi-publish@v1.14.3
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: dist/
 
@@ -253,13 +253,13 @@ jobs:
       deployments: write
     steps:
       - name: Check out trusted deployment helpers
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: master
           persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@v7.1.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
 
@@ -272,7 +272,7 @@ jobs:
 
       - name: Register device validation
         id: deployment
-        uses: actions/github-script@v9.0.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           CANDIDATE_VERSION: ${{ needs.build_candidate.outputs.version }}
           SOURCE_COMMIT: ${{ needs.build_candidate.outputs.commit }}
@@ -326,7 +326,7 @@ jobs:
           --output "$RUNNER_TEMP/mina-targets.json"
 
       - name: Connect runner to the tailnet
-        uses: tailscale/github-action@v4.4.0
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
@@ -342,7 +342,7 @@ jobs:
 
       - name: Record device validation result
         if: always()
-        uses: actions/github-script@v9.0.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           DEPLOYMENT_ID: ${{ steps.deployment.outputs.deployment_id }}
           DEPLOYMENT_RESULT: ${{ job.status }}
@@ -367,7 +367,7 @@ jobs:
 
       - name: Upload redacted deployment diagnostics
         if: failure()
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mina-deployment-diagnostics-${{ github.run_id }}
           path: ${{ runner.temp }}/mina-deployment-diagnostics.txt

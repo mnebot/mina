@@ -29,7 +29,7 @@ jobs:
     steps:
       - name: Verify the successful candidate run
         id: candidate
-        uses: actions/github-script@v9.0.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           CANDIDATE_RUN_ID: ${{ inputs.candidate_workflow_run_id }}
         with:
@@ -53,7 +53,7 @@ jobs:
 
       - name: Verify successful master-candidate device validation
         id: device
-        uses: actions/github-script@v9.0.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           CANDIDATE_RUN_ID: ${{ steps.candidate.outputs.run_id }}
         with:
@@ -106,13 +106,13 @@ jobs:
             core.setOutput("candidate_version", payload.candidateVersion);
 
       - name: Check out the tested candidate commit
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.device.outputs.commit }}
           persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@v7.1.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
 
@@ -170,13 +170,13 @@ jobs:
 
       - name: Publish stable release to PyPI
         if: steps.existing.outputs.upload == 'true'
-        uses: pypa/gh-action-pypi-publish@v1.14.3
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: dist/
 
       - name: Create GitHub App token for release
         id: release-token
-        uses: actions/create-github-app-token@v3.4.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ vars.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
@@ -186,7 +186,7 @@ jobs:
 
       - name: Check existing release tag
         id: tag
-        uses: actions/github-script@v9.0.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           RELEASE_VERSION: ${{ steps.versions.outputs.stable }}
           SOURCE_COMMIT: ${{ steps.device.outputs.commit }}
@@ -220,7 +220,7 @@ jobs:
 
       - name: Check out source with release token
         if: steps.tag.outputs.create_tag == 'true'
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.device.outputs.commit }}
           token: ${{ steps.release-token.outputs.token }}
@@ -237,7 +237,7 @@ jobs:
           git push origin "${SOURCE_COMMIT}:refs/tags/v${RELEASE_VERSION}"
 
       - name: Create matching GitHub Release
-        uses: actions/github-script@v9.0.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           RELEASE_VERSION: ${{ steps.versions.outputs.stable }}
           SOURCE_COMMIT: ${{ steps.device.outputs.commit }}
