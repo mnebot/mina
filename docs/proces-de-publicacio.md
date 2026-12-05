@@ -15,6 +15,7 @@ Les PR de forks no publiquen candidats ni despleguen; el workflow pot aparèixer
 - Un reintent del mateix run torna a generar el mateix número de versió.
 - Si la mateixa versió i el mateix wheel ja existeixen a PyPI, es pot reutilitzar l'artefacte verificat pel seu SHA-256; no es torna a pujar.
 - Si la versió existeix amb contingut diferent, la pipeline falla. Les versions de PyPI no es poden sobreescriure.
+- Durant el desplegament, si la versió encara no és instal·lable des de PyPI, el helper ho reintenta cada 15 segons durant un màxim de 2 minuts abans de fallar.
 - Un prerelease concret es pot instal·lar així:
 
   ```sh
@@ -79,10 +80,11 @@ Abans del primer desplegament, prepara cada Raspberry Pi manualment com a admini
    ```sh
    sudo install -d -o root -g root -m 0755 /usr/local/lib/mina-deploy/scripts
    sudo install -o root -g root -m 0750 scripts/deploy_remote.sh /usr/local/lib/mina-deploy/scripts/deploy_remote.sh
+   sudo install -o root -g root -m 0640 scripts/pypi_install_retry.py /usr/local/lib/mina-deploy/scripts/pypi_install_retry.py
    sudo ln -sfn /usr/local/lib/mina-deploy/scripts/deploy_remote.sh /usr/local/sbin/mina-deploy-candidate
    ```
 
-   Actualitza manualment aquests fitxers root-owned quan canviï el helper.
+   Actualitza manualment aquests fitxers root-owned quan canviïn els helpers.
 4. Crea la regla sudoers amb `sudo visudo -f /etc/sudoers.d/mina-deploy`:
 
    ```sudoers
@@ -119,7 +121,7 @@ Abans del primer desplegament, prepara cada Raspberry Pi manualment com a admini
 
 En cada desplegament, el workflow selecciona `MINA_PR_TARGETS_JSON` per a una PR i `MINA_TARGETS_JSON` per a un push o una execució manual a `master`. Tots els inventaris han d'identificar l'usuari `mina-deploy`. El helper root-owned comprova que existeixin el compte i `mina.service`, que la unitat executi com a `mina:mina` des de `/opt/mina/current` i que els directoris de desplegament siguin vàlids; si falta un prerequisit, falla amb un error clar en lloc d'instal·lar o configurar el servei.
 
-El helper crea `/opt/mina/versions/mina` només si el venv encara no existeix; si ja hi és, el reutilitza i no el recrea. Instal·la `mina-voice-assistant==<versió candidata>` des de PyPI i fa que `/opt/mina/current` hi apunti abans de reiniciar `mina.service`. No instal·la systemd, no crea comptes i no fa smoke tests en cada run. Cada Pi necessita accés sortint HTTPS a PyPI. Els logs són a `/var/log/mina/deploy.log` i `/var/log/mina/service.log`.
+El helper crea `/opt/mina/versions/mina` només si el venv encara no existeix; si ja hi és, el reutilitza i no el recrea. Instal·la `mina-voice-assistant==<versió candidata>` des de PyPI, reintentant cada 15 segons durant un màxim de 2 minuts, i fa que `/opt/mina/current` hi apunti abans de reiniciar `mina.service`. Si la instal·lació continua fallant, el desplegament s'atura abans de canviar l'enllaç o reiniciar el servei. No instal·la systemd, no crea comptes i no fa smoke tests en cada run. Cada Pi necessita accés sortint HTTPS a PyPI. Els logs són a `/var/log/mina/deploy.log` i `/var/log/mina/service.log`.
 
 El workflow valida l'inventari abans de connectar-se; un inventari absent, buit o invàlid falla sense iniciar cap connexió. La connexió usa Tailscale SSH i no necessita cap clau SSH privada ni `known_hosts` a GitHub Secrets. Els artefactes públics només identifiquen dispositius pel seu àlies, mai pel nom DNS ni per l'adreça real. Protegeix `master` i limita qui pot executar workflows perquè els secrets només s'utilitzin amb codi revisat.
 
