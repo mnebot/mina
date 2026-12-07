@@ -29,6 +29,8 @@ install -d --owner root --group mina --mode 2750 \
     /opt/mina /opt/mina/versions
 install -d --owner root --group mina --mode 0750 /var/log/mina
 install -d --owner mina --group mina --mode 0750 /var/log/mina/output
+install -d --owner root --group root --mode 0755 \
+    /usr/local/lib/mina-deploy/systemd
 if [[ ! -e /var/log/mina/service.log ]]; then
     install --owner root --group mina --mode 0660 /dev/null /var/log/mina/service.log
 fi
@@ -37,6 +39,9 @@ if [[ ! -e /var/log/mina/deploy.log ]]; then
 fi
 install --owner root --group root --mode 0644 \
     "${repo_root}/systemd/mina.service" /etc/systemd/system/mina.service
+install --owner root --group root --mode 0644 \
+    "${repo_root}/systemd/mina.service" \
+    /usr/local/lib/mina-deploy/systemd/mina.service
 
 cli_path=/usr/local/bin/mina
 if [[ -e "${cli_path}" && ! -L "${cli_path}" ]]; then
