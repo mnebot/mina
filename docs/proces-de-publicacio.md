@@ -80,7 +80,7 @@ Abans del primer desplegament, prepara cada Raspberry Pi manualment com a admini
    sudo bash scripts/install_systemd_service.sh mina-deploy
    ```
 
-   Aquest pas crea el compte runtime `mina`, instal·la i habilita `mina.service`, en desa una còpia root-owned a `/usr/local/lib/mina-deploy/systemd/mina.service`, prepara `/opt/mina/versions`, els logs i l'enllaç CLI. La unitat executa des de `/opt/mina/current`. No s'executa durant els desplegaments.
+   Aquest pas crea el compte runtime `mina`, instal·la i habilita només `mina.service`, i instal·la `mina-voice-input.service` sense habilitar-la. Desa còpies root-owned de totes dues unitats a `/usr/local/lib/mina-deploy/systemd/`, prepara `/opt/mina/versions`, els logs i l'enllaç CLI. La unitat de veu continua deshabilitada fins que es configuren les dependències i `/etc/mina/voice-input.env`. Les unitats executen des de `/opt/mina/current`. El bootstrap no s'executa durant els desplegaments.
 3. Instal·la el helper de desplegament com a fitxer root-owned i no modificable per `mina-deploy`:
 
    ```sh
@@ -99,9 +99,12 @@ Abans del primer desplegament, prepara cada Raspberry Pi manualment com a admini
    sudo install -o root -g root -m 0750 scripts/deploy_remote.sh /usr/local/lib/mina-deploy/scripts/deploy_remote.sh
    sudo install -d -o root -g root -m 0755 /usr/local/lib/mina-deploy/systemd
    sudo install -o root -g root -m 0644 systemd/mina.service /usr/local/lib/mina-deploy/systemd/mina.service
+   sudo install -o root -g root -m 0644 systemd/mina-voice-input.service /etc/systemd/system/mina-voice-input.service
+   sudo install -o root -g root -m 0644 systemd/mina-voice-input.service /usr/local/lib/mina-deploy/systemd/mina-voice-input.service
+   sudo systemctl daemon-reload
    ```
 
-   Des d'aleshores, cada desplegament sincronitza aquesta unitat a `/etc/systemd/system/mina.service`, prepara `/var/log/mina/output`, executa `systemctl daemon-reload` i reinicia el servei. Si canvia `systemd/mina.service`, actualitza també la còpia root-owned amb l'última ordre abans del desplegament següent. La unitat prové d'aquesta còpia confiable i no del wheel candidat.
+   Des d'aleshores, cada desplegament sincronitza la unitat de text i, si existeix la còpia root-owned, la unitat de veu a `/etc/systemd/system/`; prepara `/var/log/mina/output`, executa `systemctl daemon-reload` i reinicia `mina.service`. Si la unitat de veu ja està activa, també la reinicia; en cas contrari continua deshabilitada. Si canvia qualsevol fitxer `systemd/*.service`, actualitza la còpia root-owned corresponent abans del desplegament següent. Les unitats provenen d'aquestes còpies confiables i no del wheel candidat.
 4. Crea la regla sudoers amb `sudo visudo -f /etc/sudoers.d/mina-deploy`:
 
    ```sudoers

@@ -52,9 +52,9 @@ En la primera entrega (US-02), el core ofereix un port d'entrada per rebre una p
 
 ### 4.2. Adaptadors d'entrada (Driving Adapters)
 
-- **Jabra Audio + WakeWord + STT Adapter:** Captura un segment d'àudio del **Jabra SPEAK 510 USB**, comprova la paraula d'activació i, si es detecta, envia el segment a STT en català. El contracte actual exposa `AudioCapturePort.capture()`, `WakeWordPort.is_detected(audio)` i `SpeechRecognitionPort.transcribe(audio, language="ca")`; `VoiceInputPipeline` envia el text reconegut al port d'entrada existent del core. Les implementacions concretes d'àudio, wake word i STT es vinculen com a adaptadors i no queden fixades pel core.
+- **Jabra Audio + WakeWord + STT Adapter:** `AlsaAudioDeviceBackend` captura àudio mono PCM a 16 kHz i selecciona el **Jabra SPEAK 510 USB** entre els dispositius ALSA. `OpenWakeWordDetector` carrega un model ONNX local compatible amb la paraula fixa `mina`. Quan la detecta, `WakeWordTriggeredAudioInput` descarta el bloc de detecció i captura un utterance nou; s'atura després de 2 segons de silenci (RMS màxim 500) o als 25 segons, i retalla el silenci final. El `VoiceInputPipeline` existent no canvia el seu comportament; la nova entrada de transcripció s'integra separadament amb Wyoming i el servei de text Mina. Consulta [entrada de veu amb Jabra](./entrada-de-veu.md) per als requisits de dispositiu i model.
 
-  La captura del Jabra es configura amb `JabraAudioCapture(audio_backend, device_name="Jabra SPEAK 510")`. El backend injectable ha d'enumerar dispositius i obrir una entrada; el nom es compara sense distingir majúscules i minúscules. Si no hi ha cap coincidència, n'hi ha més d'una o falla l'obertura, es genera `AudioDeviceError` en lloc de seleccionar un altre dispositiu.
+  La captura del Jabra es configura amb `JabraAudioCapture(audio_backend, device_name="Jabra SPEAK 510")`. El backend només enumera dispositius ALSA; el nom es compara sense distingir majúscules i minúscules. Si no hi ha cap coincidència, n'hi ha més d'una o falla l'obertura, es genera `AudioDeviceError` en lloc de seleccionar un altre dispositiu.
 - **Altres entrades (extensibles):** CLI, API/webhook, botons o integració amb Home Assistant.
 
 ### 4.3. Adaptadors de sortida (Driven Adapters)

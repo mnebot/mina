@@ -14,9 +14,40 @@ class AudioCapturePort(Protocol):
         """Capture one audio segment for wake-word evaluation."""
 
 
+class PostWakeAudioCapturePort(AudioCapturePort, Protocol):
+    def capture_utterance(
+        self,
+        *,
+        silence_duration_seconds: int = 2,
+        max_duration_seconds: int = 25,
+        silence_threshold: int = 500,
+    ) -> bytes:
+        """Capture a fresh utterance after wake-word detection."""
+
+    def close(self) -> None:
+        """Close the audio input."""
+
+
 class WakeWordPort(Protocol):
     def is_detected(self, audio: bytes) -> bool:
         """Return whether the audio segment contains the configured wake word."""
+
+
+class WakeWordTriggeredAudioInput:
+    def __init__(
+        self,
+        audio: PostWakeAudioCapturePort,
+        wake_word: WakeWordPort,
+    ) -> None:
+        self._audio = audio
+        self._wake_word = wake_word
+
+    def capture_utterance(self) -> Optional[bytes]:
+        wake_word_audio = self._audio.capture()
+        if not self._wake_word.is_detected(wake_word_audio):
+            return None
+        utterance = self._audio.capture_utterance()
+        return utterance or None
 
 
 class SpeechRecognitionPort(Protocol):

@@ -1,0 +1,26 @@
+[Unit]
+Description=Mina Jabra voice transcription input
+After=mina.service
+Requires=mina.service
+
+[Service]
+Type=simple
+User=mina
+Group=mina
+SupplementaryGroups=audio
+WorkingDirectory=/opt/mina/current
+EnvironmentFile=-/etc/mina/voice-input.env
+ExecStart=/opt/mina/current/bin/mina-voice-input
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=5
+StandardOutput=append:/var/log/mina/service.log
+StandardError=append:/var/log/mina/service.log
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/run/mina /var/log/mina
+
+[Install]
+WantedBy=multi-user.target

@@ -28,22 +28,42 @@ The system SHALL activate transcription only when the configured local wake-word
 - **WHEN** captured audio does not contain the wake phrase `mina`
 - **THEN** the system does not submit that audio to speech recognition or emit a transcript
 
-### Requirement: Speech recognition uses Wyoming and Catalan
-The system SHALL submit the post-wake user utterance to the configured Wyoming speech-recognition service with language `ca`.
+### Requirement: Speech recognition transcribes locally in Catalan
+The system SHALL transcribe the post-wake utterance locally as Catalan speech without requiring a Wyoming endpoint.
 
 #### Scenario: An utterance follows the wake phrase
 - **WHEN** a user utterance is captured after `mina` is detected
-- **THEN** the Wyoming adapter receives the utterance audio and language `ca`, without the wake phrase
+- **THEN** the local speech recognizer receives only the utterance audio, transcribes it in Catalan, and returns text without the wake phrase
 
-### Requirement: Transcription mode emits plain text only
-The system SHALL deliver the recognized Catalan transcript as plain text through the configured text-output port, without submitting it to the assistant core or invoking speech synthesis or playback.
+#### Scenario: No Wyoming endpoint is configured
+- **WHEN** the local speech model is ready and no Wyoming endpoint is configured
+- **THEN** the system can still transcribe the utterance
 
-#### Scenario: Catalan speech is recognized
-- **WHEN** Wyoming returns a transcript for a captured utterance
-- **THEN** the text-output port receives that transcript, and the transcription runtime does not call the assistant core or audio-output adapters
+### Requirement: Transcription mode submits text to the Mina service
+The system SHALL submit the recognized Catalan transcript to the existing Mina text service through its configured Unix socket. The voice process SHALL NOT instantiate a separate Core or invoke speech synthesis or playback.
+
+#### Scenario: Catalan speech is recognized and the service is available
+- **WHEN** the local speech recognizer returns a transcript for a captured utterance
+- **THEN** the voice process sends it as a text request to the Mina service, which processes it through its existing Core
+- **AND** the voice process does not synthesize or play the Core response
+
+#### Scenario: Mina service is unavailable
+- **WHEN** the voice process cannot connect to the configured Mina Unix socket
+- **THEN** it reports a service-delivery error and does not treat the transcript as successfully submitted
+
+### Requirement: Bootstrap configures the optional voice-input service
+The bootstrap SHALL install and configure the voice-input service from environment-supplied settings and enable it only when its required model assets and configuration are ready.
+
+#### Scenario: Voice configuration and models are ready
+- **WHEN** bootstrap has configured the Jabra input, cached the speech model, and installed a compatible `mina` wake-word model
+- **THEN** bootstrap enables the companion service to listen and submit recognized utterances to the Mina text service
+
+#### Scenario: A required setting or model is missing
+- **WHEN** bootstrap cannot provide a required setting or model asset
+- **THEN** it reports the missing prerequisite and leaves the voice-input service disabled
 
 ### Requirement: Transcription adapter failures are reported
-The system SHALL report ALSA, wake-word, Wyoming, or text-output adapter failures through its operational error path.
+The system SHALL report ALSA, wake-word, local speech-recognition, or service-delivery failures through its operational error path.
 
 #### Scenario: An adapter fails
 - **WHEN** an adapter fails while processing an utterance

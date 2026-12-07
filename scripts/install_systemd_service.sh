@@ -42,6 +42,12 @@ install --owner root --group root --mode 0644 \
 install --owner root --group root --mode 0644 \
     "${repo_root}/systemd/mina.service" \
     /usr/local/lib/mina-deploy/systemd/mina.service
+install --owner root --group root --mode 0644 \
+    "${repo_root}/systemd/mina-voice-input.service" \
+    /etc/systemd/system/mina-voice-input.service
+install --owner root --group root --mode 0644 \
+    "${repo_root}/systemd/mina-voice-input.service" \
+    /usr/local/lib/mina-deploy/systemd/mina-voice-input.service
 
 cli_path=/usr/local/bin/mina
 if [[ -e "${cli_path}" && ! -L "${cli_path}" ]]; then
