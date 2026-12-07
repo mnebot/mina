@@ -52,12 +52,15 @@ En la primera entrega (US-02), el core ofereix un port d'entrada per rebre una p
 
 ### 4.2. Adaptadors d'entrada (Driving Adapters)
 
-- **Jabra Audio + WakeWord + STT Adapter:** Captura àudio amb el **Jabra SPEAK 510 USB** via ALSA, detecta la paraula d'activació (p. ex. *openWakeWord*) i envia la captura a STT en català (local en equips potents o remot via Wyoming en RPi 3).
+- **Jabra Audio + WakeWord + STT Adapter:** `AlsaAudioDeviceBackend` captura àudio mono PCM a 16 kHz i selecciona el **Jabra SPEAK 510 USB** entre els dispositius ALSA. `OpenWakeWordDetector` carrega un model ONNX local compatible amb la paraula fixa `mina`. Quan la detecta, `WakeWordTriggeredAudioInput` descarta el bloc de detecció i captura un utterance nou; s'atura després de 2 segons de silenci (RMS màxim 500) o als 25 segons, i retalla el silenci final. El `VoiceInputPipeline` existent no canvia el seu comportament; la nova entrada de transcripció s'integra separadament amb Wyoming i el servei de text Mina. Consulta [entrada de veu amb Jabra](./entrada-de-veu.md) per als requisits de dispositiu i model.
+
+  La captura del Jabra es configura amb `JabraAudioCapture(audio_backend, device_name="Jabra SPEAK 510")`. El backend només enumera dispositius ALSA; el nom es compara sense distingir majúscules i minúscules. Si no hi ha cap coincidència, n'hi ha més d'una o falla l'obertura, es genera `AudioDeviceError` en lloc de seleccionar un altre dispositiu.
 - **Altres entrades (extensibles):** CLI, API/webhook, botons o integració amb Home Assistant.
 
 ### 4.3. Adaptadors de sortida (Driven Adapters)
 
-- **TTS + Jabra Playback Adapter:** Genera la resposta en català (p. ex. Piper) i la reprodueix per l'altaveu del Jabra.
+- **TTS + Jabra Playback Adapter:** `QueuedSpeechOutput` implementa `TextOutputPort` i processa la síntesi en català i el playback mitjançant un worker, sense bloquejar `send()`. Rep un `SpeechSynthesisPort` i un `AudioPlaybackPort`; la cua és limitada (per defecte, quatre respostes) i `close()` espera que el worker acabi. La cua plena genera `VoiceOutputQueueFull`; els errors d'adaptador `VoiceAdapterError` s'envien a `error_handler` o al registre operatiu per defecte.
+- **Registre de sortida del Core:** `TeeTextOutput` conserva l'adaptador existent i copia cada resposta del Core a `stdout` del procés i a un fitxer JSONL UTF-8 amb timestamp. `MINA_OUTPUT_LOG_PATH` configura la ruta; el valor per defecte per a execucions locals és `logs/mina.log`. El fitxer rota als 5 MiB i conserva tres còpies; els fitxers nous tenen permisos només per al propietari. `mina.service` defineix `/var/log/mina/output/mina.log`; l'instal·lador prepara la carpeta perquè el compte `mina` hi pugui escriure sense ampliar els permisos de `/var/log/mina`. La CLI continua mostrant la resposta rebuda al seu propi `stdout`. Només es registren respostes del Core: no es desen àudio ni entrades separades, tot i que la resposta actual pot repetir el text reconegut.
 - **Radio Adapter:** Resol el nom de l'emissora a la seva font/stream i en controla la reproducció.
 - **Hue Adapter:** Executa accions d'encesa, apagada, intensitat i regulació sobre llums/zones Philips Hue.
 - **Spotify Adapter:** Inicia reproducció del contingut sol·licitat a Spotify.

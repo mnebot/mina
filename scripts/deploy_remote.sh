@@ -25,6 +25,32 @@ umask 027
 exec >>/var/log/mina/deploy.log 2>&1
 printf 'Starting Mina candidate deployment: %s\n' "${version}"
 
+pypi_retry_helper=/usr/local/lib/mina-deploy/scripts/pypi_install_retry.py
+if [[ ! -f "${pypi_retry_helper}" || -L "${pypi_retry_helper}" ||
+    ! -O "${pypi_retry_helper}" ]]; then
+    printf 'Mina PyPI retry helper is missing or unsafe; install/update the deployment helpers.\n'
+    exit 1
+fi
+
+systemd_directory=/usr/local/lib/mina-deploy/systemd
+systemd_unit_source="${systemd_directory}/mina.service"
+if [[ ! -d "${systemd_directory}" || -L "${systemd_directory}" ||
+    ! -O "${systemd_directory}" || ! -f "${systemd_unit_source}" ||
+    -L "${systemd_unit_source}" || ! -O "${systemd_unit_source}" ]]; then
+    printf 'Mina systemd unit source is missing or unsafe; run the one-time service setup/update.\n'
+    exit 1
+fi
+voice_systemd_unit_source="${systemd_directory}/mina-voice-input.service"
+if [[ -e "${voice_systemd_unit_source}" || -L "${voice_systemd_unit_source}" ]]; then
+    if [[ ! -f "${voice_systemd_unit_source}" || -L "${voice_systemd_unit_source}" ||
+        ! -O "${voice_systemd_unit_source}" ]]; then
+        printf 'Mina voice-input systemd unit source is unsafe; run the one-time service setup/update.\n'
+        exit 1
+    fi
+else
+    voice_systemd_unit_source=
+fi
+
 if ! command -v systemctl >/dev/null 2>&1; then
     printf 'Mina deployment prerequisite is missing: systemctl.\n'
     exit 1
@@ -48,6 +74,13 @@ service_directory="$(systemctl show --property=WorkingDirectory --value mina.ser
 if [[ "${service_user}" != mina || "${service_group}" != mina ||
     "${service_directory}" != /opt/mina/current ]]; then
     printf 'mina.service has unexpected User, Group, or WorkingDirectory; expected mina:mina in /opt/mina/current.\n'
+    exit 1
+fi
+
+systemd_unit_target=/etc/systemd/system/mina.service
+if [[ ! -f "${systemd_unit_target}" || -L "${systemd_unit_target}" ||
+    ! -O "${systemd_unit_target}" ]]; then
+    printf 'Installed mina.service is missing or unsafe; run the one-time service setup.\n'
     exit 1
 fi
 
@@ -88,6 +121,9 @@ if [[ ! -x "${venv_path}/bin/python" ]]; then
     exit 1
 fi
 
+"${venv_path}/bin/python" \
+    "${pypi_retry_helper}" \
+    "${version}"
 pip_attempt=1
 pip_max_attempts=6
 pip_retry_delay=15
@@ -126,5 +162,54 @@ if [[ ! -L "${current_path}" ]]; then
     mv -Tf -- "${next_link}" "${current_path}"
 fi
 
+output_log_directory=/var/log/mina/output
+if [[ -L "${output_log_directory}" ||
+    ( -e "${output_log_directory}" && ! -d "${output_log_directory}" ) ]]; then
+    printf 'Mina output log directory is unsafe; refusing deployment.\n'
+    exit 1
+fi
+install --directory --owner mina --group mina --mode 0750 \
+    "${output_log_directory}"
+
+systemd_unit_temp="${systemd_unit_target}.next.$$"
+if [[ -e "${systemd_unit_temp}" || -L "${systemd_unit_temp}" ]]; then
+    printf 'Temporary mina.service path already exists; refusing deployment.\n'
+    exit 1
+fi
+voice_systemd_unit_target=/etc/systemd/system/mina-voice-input.service
+voice_systemd_unit_temp=
+if [[ -n "${voice_systemd_unit_source}" ]]; then
+    if [[ -L "${voice_systemd_unit_target}" ||
+        ( -e "${voice_systemd_unit_target}" && ! -O "${voice_systemd_unit_target}" ) ]]; then
+        printf 'Installed mina-voice-input.service is unsafe; run the one-time service setup/update.\n'
+        exit 1
+    fi
+    voice_systemd_unit_temp="${voice_systemd_unit_target}.next.$$"
+    if [[ -e "${voice_systemd_unit_temp}" || -L "${voice_systemd_unit_temp}" ]]; then
+        printf 'Temporary mina-voice-input.service path already exists; refusing deployment.\n'
+        exit 1
+    fi
+fi
+voice_input_was_active=false
+if [[ -n "${voice_systemd_unit_source}" ]] &&
+    systemctl is-active --quiet mina-voice-input.service; then
+    voice_input_was_active=true
+fi
+trap 'if [[ -n "${systemd_unit_temp:-}" ]]; then rm -f -- "${systemd_unit_temp}"; fi
+if [[ -n "${voice_systemd_unit_temp:-}" ]]; then rm -f -- "${voice_systemd_unit_temp}"; fi' EXIT
+install --owner root --group root --mode 0644 \
+    "${systemd_unit_source}" "${systemd_unit_temp}"
+mv -Tf -- "${systemd_unit_temp}" "${systemd_unit_target}"
+systemd_unit_temp=
+if [[ -n "${voice_systemd_unit_source}" ]]; then
+    install --owner root --group root --mode 0644 \
+        "${voice_systemd_unit_source}" "${voice_systemd_unit_temp}"
+    mv -Tf -- "${voice_systemd_unit_temp}" "${voice_systemd_unit_target}"
+    voice_systemd_unit_temp=
+fi
+systemctl daemon-reload
 systemctl restart mina.service
+if [[ "${voice_input_was_active}" == true ]]; then
+    systemctl restart mina-voice-input.service
+fi
 printf 'Candidate deployment completed: %s\n' "${version}"

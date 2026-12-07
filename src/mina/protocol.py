@@ -1,8 +1,10 @@
 import json
 import logging
-from typing import Optional
+from pathlib import Path
+from typing import Optional, TextIO
 
 from mina import Core
+from mina.output import OutputDeliveryError, TeeTextOutput
 
 MAX_MESSAGE_BYTES = 65536
 logger = logging.getLogger(__name__)
@@ -39,7 +41,12 @@ def decode_response(message: bytes) -> str:
     return result
 
 
-def process_request(message: bytes) -> bytes:
+def process_request(
+    message: bytes,
+    *,
+    output_log_path: Optional[Path] = None,
+    stdout: Optional[TextIO] = None,
+) -> bytes:
     if len(message) > MAX_MESSAGE_BYTES or not message.endswith(b"\n"):
         logger.warning("Rejected invalid text request")
         return b'{"error":"Invalid request"}\n'
@@ -55,6 +62,16 @@ def process_request(message: bytes) -> bytes:
         return b'{"error":"Invalid request"}\n'
 
     output = _Response()
-    Core(output).submit(request["text"])
+    try:
+        Core(
+            TeeTextOutput(
+                output,
+                log_path=output_log_path,
+                stdout=stdout,
+            )
+        ).submit(request["text"])
+    except OutputDeliveryError:
+        logger.exception("Failed to deliver Core response")
+        return b'{"error":"Response delivery failed"}\n'
     logger.info("Processed text request")
     return json.dumps({"response": output.value}, ensure_ascii=False).encode("utf-8") + b"\n"
