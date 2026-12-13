@@ -30,7 +30,7 @@ class OpenWakeWordDetector:
                 wakeword_models=[str(model_path)],
                 inference_framework="onnx",
             )
-        except (OSError, RuntimeError, ValueError) as error:
+        except Exception as error:
             raise VoiceAdapterError(
                 f"Unable to load the local 'mina' wake-word model: {model_path}"
             ) from error
@@ -47,7 +47,7 @@ class OpenWakeWordDetector:
                 debounce_time=1.0,
                 threshold={self._model_name: self._threshold},
             )
-        except (RuntimeError, ValueError) as error:
+        except Exception as error:
             raise VoiceAdapterError("Local wake-word detection failed") from error
 
         score = scores.get(self._model_name)

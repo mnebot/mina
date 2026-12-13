@@ -30,7 +30,8 @@ install -d --owner root --group mina --mode 2750 \
 install -d --owner root --group mina --mode 0750 /var/log/mina
 install -d --owner mina --group mina --mode 0750 /var/log/mina/output
 install -d --owner root --group root --mode 0755 \
-    /usr/local/lib/mina-deploy/systemd
+    /usr/local/lib/mina-deploy/systemd \
+    /usr/local/lib/mina-deploy/scripts
 if [[ ! -e /var/log/mina/service.log ]]; then
     install --owner root --group mina --mode 0660 /dev/null /var/log/mina/service.log
 fi
@@ -48,6 +49,9 @@ install --owner root --group root --mode 0644 \
 install --owner root --group root --mode 0644 \
     "${repo_root}/systemd/mina-voice-input.service" \
     /usr/local/lib/mina-deploy/systemd/mina-voice-input.service
+install --owner root --group root --mode 0640 \
+    "${repo_root}/scripts/bootstrap_voice_input.py" \
+    /usr/local/lib/mina-deploy/scripts/bootstrap_voice_input.py
 
 cli_path=/usr/local/bin/mina
 if [[ -e "${cli_path}" && ! -L "${cli_path}" ]]; then

@@ -131,6 +131,41 @@ def test_transcription_runtime_does_not_transcribe_without_wake_word() -> None:
     assert text_input.requests == []
 
 
+def test_transcription_runtime_uses_mina_text_client_without_voice_output(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    requests: list[tuple[str, Path]] = []
+
+    def record_request(request: str, socket_path: Path) -> str:
+        requests.append((request, socket_path))
+        return "Core response"
+
+    monkeypatch.setattr(transcription_module, "send_text", record_request)
+    events: list[str] = []
+    socket_path = tmp_path / "mina.sock"
+    runtime = VoiceTranscriptionRuntime(
+        RecordingAudio(events),
+        RecordingWakeWord(events, detected=True),
+        RecordingSpeechRecognition(events),
+        MinaServiceTextInput(socket_path),
+    )
+
+    try:
+        assert runtime.process_once() is True
+    finally:
+        runtime.close()
+
+    assert requests == [("encén el llum", socket_path)]
+    assert events == [
+        "capture-wake",
+        "wake-word",
+        "capture-utterance",
+        "transcribe",
+        "close-audio",
+    ]
+
+
 def test_service_text_input_reports_delivery_failures(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -143,6 +178,29 @@ def test_service_text_input_reports_delivery_failures(
 
     with pytest.raises(VoiceAdapterError, match="socket unavailable"):
         MinaServiceTextInput(tmp_path / "mina.sock").submit("encén el llum")
+
+
+def test_runtime_does_not_report_success_when_mina_delivery_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    def fail_to_send(_request: str, _socket_path: Path) -> str:
+        del _request, _socket_path
+        raise OSError("socket unavailable")
+
+    monkeypatch.setattr(transcription_module, "send_text", fail_to_send)
+    runtime = VoiceTranscriptionRuntime(
+        RecordingAudio([]),
+        RecordingWakeWord([], detected=True),
+        RecordingSpeechRecognition([]),
+        MinaServiceTextInput(tmp_path / "mina.sock"),
+    )
+
+    try:
+        with pytest.raises(VoiceAdapterError, match="socket unavailable"):
+            runtime.process_once()
+    finally:
+        runtime.close()
 
 
 @pytest.mark.skipif(not hasattr(socket, "AF_UNIX"), reason="Unix sockets unavailable")
@@ -167,3 +225,53 @@ def test_service_text_input_submits_to_existing_mina_service(
         server.join(timeout=2)
 
     assert server.is_alive() is False
+
+
+@pytest.mark.skipif(not hasattr(socket, "AF_UNIX"), reason="Unix sockets unavailable")
+def test_transcription_runtime_delivers_fake_utterance_to_mina_service(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    socket_path = tmp_path / "mina.sock"
+    ready_event = Event()
+    stop_event = Event()
+    server = Thread(
+        target=serve,
+        args=(socket_path,),
+        kwargs={"stop_event": stop_event, "ready_event": ready_event},
+        daemon=True,
+    )
+    server.start()
+
+    requests: list[str] = []
+    send_text = transcription_module.send_text
+
+    def record_request(request: str, path: Path) -> str:
+        requests.append(request)
+        return send_text(request, path)
+
+    monkeypatch.setattr(transcription_module, "send_text", record_request)
+    events: list[str] = []
+    runtime = VoiceTranscriptionRuntime(
+        RecordingAudio(events),
+        RecordingWakeWord(events, detected=True),
+        RecordingSpeechRecognition(events),
+        MinaServiceTextInput(socket_path),
+    )
+    try:
+        assert ready_event.wait(timeout=2)
+        assert runtime.process_once() is True
+    finally:
+        runtime.close()
+        stop_event.set()
+        server.join(timeout=2)
+
+    assert server.is_alive() is False
+    assert requests == ["encén el llum"]
+    assert events == [
+        "capture-wake",
+        "wake-word",
+        "capture-utterance",
+        "transcribe",
+        "close-audio",
+    ]

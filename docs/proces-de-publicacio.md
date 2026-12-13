@@ -80,13 +80,14 @@ Abans del primer desplegament, prepara cada Raspberry Pi manualment com a admini
    sudo bash scripts/install_systemd_service.sh mina-deploy
    ```
 
-   Aquest pas crea el compte runtime `mina`, instal·la i habilita només `mina.service`, i instal·la `mina-voice-input.service` sense habilitar-la. Desa còpies root-owned de totes dues unitats a `/usr/local/lib/mina-deploy/systemd/`, prepara `/opt/mina/versions`, els logs i l'enllaç CLI. La unitat de veu continua deshabilitada fins que es configuren les dependències i `/etc/mina/voice-input.env`. Les unitats executen des de `/opt/mina/current`. El bootstrap no s'executa durant els desplegaments.
+   Aquest pas crea el compte runtime `mina`, instal·la i habilita només `mina.service`, i instal·la `mina-voice-input.service` sense habilitar-la. Desa còpies root-owned de totes dues unitats a `/usr/local/lib/mina-deploy/systemd/` i el helper opcional `bootstrap_voice_input.py` a `/usr/local/lib/mina-deploy/scripts/`; també prepara `/opt/mina/versions`, els logs i l'enllaç CLI. La unitat de veu continua deshabilitada fins que s'executi el bootstrap de veu després d'un desplegament i amb un model local de wake word disponible. El bootstrap de veu no s'executa durant els desplegaments candidats.
 3. Instal·la el helper de desplegament com a fitxer root-owned i no modificable per `mina-deploy`:
 
    ```sh
    sudo install -d -o root -g root -m 0755 /usr/local/lib/mina-deploy/scripts
    sudo install -o root -g root -m 0750 scripts/deploy_remote.sh /usr/local/lib/mina-deploy/scripts/deploy_remote.sh
    sudo install -o root -g root -m 0640 scripts/pypi_install_retry.py /usr/local/lib/mina-deploy/scripts/pypi_install_retry.py
+   sudo install -o root -g root -m 0640 scripts/bootstrap_voice_input.py /usr/local/lib/mina-deploy/scripts/bootstrap_voice_input.py
    sudo ln -sfn /usr/local/lib/mina-deploy/scripts/deploy_remote.sh /usr/local/sbin/mina-deploy-candidate
    ```
 

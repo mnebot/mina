@@ -38,9 +38,15 @@ class FakeModel:
         return self.scores
 
 
+class FakeLibraryFailure(Exception):
+    pass
+
+
 def install_fake_wakeword_dependencies(
     monkeypatch: pytest.MonkeyPatch,
     model: FakeModel,
+    *,
+    load_failure: Optional[Exception] = None,
 ) -> None:
     numpy = ModuleType("numpy")
     numpy.int16 = FakeNumpy.int16  # type: ignore[attr-defined]
@@ -49,7 +55,13 @@ def install_fake_wakeword_dependencies(
     wakeword = ModuleType("openwakeword")
     wakeword.__path__ = []  # type: ignore[attr-defined]
     model_module = ModuleType("openwakeword.model")
-    model_module.Model = lambda **_: model  # type: ignore[attr-defined]
+
+    def create_model(**_: object) -> FakeModel:
+        if load_failure is not None:
+            raise load_failure
+        return model
+
+    model_module.Model = create_model  # type: ignore[attr-defined]
 
     monkeypatch.setitem(sys.modules, "numpy", numpy)
     monkeypatch.setitem(sys.modules, "openwakeword", wakeword)
@@ -83,3 +95,44 @@ def test_openwakeword_detector_requires_explicit_local_model(tmp_path: Path) -> 
 def test_openwakeword_detector_rejects_invalid_threshold(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="threshold"):
         OpenWakeWordDetector(tmp_path / "mina.onnx", threshold=0)
+
+
+def test_openwakeword_detector_reports_library_model_load_failures(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    model_path = tmp_path / "mina.onnx"
+    model_path.touch()
+    install_fake_wakeword_dependencies(
+        monkeypatch,
+        FakeModel(),
+        load_failure=FakeLibraryFailure("runtime model loading failed"),
+    )
+
+    with pytest.raises(VoiceAdapterError, match="Unable to load.*mina"):
+        OpenWakeWordDetector(model_path)
+
+
+def test_openwakeword_detector_reports_library_inference_failures(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    model_path = tmp_path / "mina.onnx"
+    model_path.touch()
+
+    class FailingModel(FakeModel):
+        def predict(
+            self,
+            audio: tuple[bytes, object],
+            *,
+            debounce_time: float,
+            threshold: dict[str, float],
+        ) -> dict[str, float]:
+            del audio, debounce_time, threshold
+            raise FakeLibraryFailure("runtime prediction failed")
+
+    install_fake_wakeword_dependencies(monkeypatch, FailingModel())
+    detector = OpenWakeWordDetector(model_path)
+
+    with pytest.raises(VoiceAdapterError, match="Local wake-word detection failed"):
+        detector.is_detected(b"wake-word-audio")

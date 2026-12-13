@@ -52,7 +52,7 @@ En la primera entrega (US-02), el core ofereix un port d'entrada per rebre una p
 
 ### 4.2. Adaptadors d'entrada (Driving Adapters)
 
-- **Jabra Audio + WakeWord + STT Adapter:** `AlsaAudioDeviceBackend` captura àudio mono PCM a 16 kHz i selecciona el **Jabra SPEAK 510 USB** entre els dispositius ALSA. `OpenWakeWordDetector` carrega un model ONNX local compatible amb la paraula fixa `mina`. Quan la detecta, `WakeWordTriggeredAudioInput` descarta el bloc de detecció i captura un utterance nou; s'atura després de 2 segons de silenci (RMS màxim 500) o als 25 segons, i retalla el silenci final. El `VoiceInputPipeline` existent no canvia el seu comportament; la nova entrada de transcripció s'integra separadament amb Wyoming i el servei de text Mina. Consulta [entrada de veu amb Jabra](./entrada-de-veu.md) per als requisits de dispositiu i model.
+- **Jabra Audio + WakeWord + STT Adapter:** `AlsaAudioDeviceBackend` captura àudio mono PCM a 16 kHz i selecciona el **Jabra SPEAK 510 USB** entre els dispositius ALSA. `OpenWakeWordDetector` carrega un model ONNX local compatible amb la paraula fixa `mina`. Quan la detecta, `WakeWordTriggeredAudioInput` descarta el bloc de detecció i captura un utterance nou; s'atura després de 2 segons de silenci (RMS màxim 500) o als 25 segons, i retalla el silenci final. El `VoiceInputPipeline` existent no canvia el seu comportament; l'entrada de transcripció separada utilitza Whisper local amb ONNX Runtime i envia el text al servei Mina pel socket Unix, sense Wyoming. Consulta [entrada de veu amb Jabra](./entrada-de-veu.md) per als requisits de dispositiu i model.
 
   La captura del Jabra es configura amb `JabraAudioCapture(audio_backend, device_name="Jabra SPEAK 510")`. El backend només enumera dispositius ALSA; el nom es compara sense distingir majúscules i minúscules. Si no hi ha cap coincidència, n'hi ha més d'una o falla l'obertura, es genera `AudioDeviceError` en lloc de seleccionar un altre dispositiu.
 - **Altres entrades (extensibles):** CLI, API/webhook, botons o integració amb Home Assistant.
@@ -75,7 +75,8 @@ En la primera entrega (US-02), el core ofereix un port d'entrada per rebre una p
 | :---------------------------------------------- | :------------------------------------- | :----------------------------------------------------- |
 | **Core + Ports**                                | Actiu (lleuger)                        | Mateix core sense modificacions                        |
 | **Entrada/Sortida àudio**                      | Jabra SPEAK 510 USB (ALSA)             | Jabra USB o dispositius/satèl·lits addicionals       |
-| **STT i TTS (`ca`)**                            | Preferentment en node extern (Wyoming) | Local o remot segons latència/recursos desitjats      |
+| **STT local (Whisper, `ca`)**                   | No habilitar: Whisper-small va provocar OOM amb 1 GB; pendent de benchmark | ONNX Runtime CPU, subjecte a validar latència i memòria |
+| **TTS (`ca`)**                                  | Segons el runtime de sortida existent | Local o remot segons latència/recursos desitjats      |
 | **Adaptadors Hue / Ràdio / Spotify / Alarmes** | Actius només els necessaris           | Mateixos adaptadors + nous adaptadors extensibles      |
 
 ---
@@ -85,6 +86,6 @@ En la primera entrega (US-02), el core ofereix un port d'entrada per rebre una p
 Quan es generin les especificacions formals a **OpenSpec** a partir d'aquest document, cal desglossar-les com a mínim en els blocs següents:
 
 1. **`core-domain-and-intents`:** Regles de negoci, contractes de ports d'entrada/sortida i resolució d'ordres en català per a ràdio, Hue, Spotify i alarmes/temporitzadors.
-2. **`audio-and-voice-pipeline`:** Captura i reproducció amb Jabra SPEAK 510 USB, detecció de paraula d'activació i integració STT/TTS en català (amb suport local i remot via Wyoming).
+2. **`audio-and-voice-pipeline`:** Captura i reproducció amb Jabra SPEAK 510 USB, detecció de paraula d'activació, STT local amb Whisper/ONNX i sortida de veu; cal validar la viabilitat del STT local en cada perfil de maquinari.
 3. **`device-adapters`:** Especificació individual dels adaptadors de ràdio, Philips Hue, Spotify i alarmes/temporitzadors.
 4. **`runtime-profiles-and-portability`:** Configuració de perfils de rendiment (RPi 3 vs. maquinari més potent) i criteris per afegir nous adaptadors sense tocar el core.

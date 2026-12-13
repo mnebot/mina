@@ -13,6 +13,7 @@ from mina.service import DEFAULT_SOCKET_PATH
 from mina.transcription import MinaServiceTextInput, VoiceTranscriptionRuntime
 from mina.voice import VoiceAdapterError
 from mina.wakeword import OpenWakeWordDetector
+from mina.whisper import DEFAULT_WHISPER_MODEL_ID, OnnxWhisperSpeechRecognition
 
 
 logger = logging.getLogger(__name__)
@@ -33,15 +34,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help="path to a local ONNX model for the wake phrase 'mina'",
     )
     parser.add_argument(
-        "--wyoming-host",
-        default=os.environ.get("MINA_WYOMING_HOST"),
-        help="host running the Wyoming speech-recognition service",
+        "--whisper-model-id",
+        default=os.environ.get("MINA_WHISPER_MODEL_ID", DEFAULT_WHISPER_MODEL_ID),
+        help="local Hugging Face model identifier for Catalan Whisper",
     )
     parser.add_argument(
-        "--wyoming-port",
-        type=int,
-        default=os.environ.get("MINA_WYOMING_PORT", "10300"),
-        help="Wyoming service TCP port",
+        "--whisper-cache-dir",
+        type=Path,
+        default=os.environ.get("MINA_WHISPER_MODEL_CACHE"),
+        help="Hugging Face model cache directory",
     )
     parser.add_argument(
         "--socket-path",
@@ -55,22 +56,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         parser.error(
             "set --wake-word-model or MINA_WAKE_WORD_MODEL_PATH to a local mina model"
         )
-    if not arguments.wyoming_host or not arguments.wyoming_host.strip():
-        parser.error("set --wyoming-host or MINA_WYOMING_HOST")
-
-    try:
-        from mina.wyoming import WyomingSpeechRecognition
-    except ImportError as error:
-        parser.exit(
-            1,
-            f"mina-voice-input: install mina-voice-assistant[voice]: {error}\n",
-        )
-
     try:
         wake_word = OpenWakeWordDetector(arguments.wake_word_model)
-        speech_recognition = WyomingSpeechRecognition(
-            arguments.wyoming_host,
-            arguments.wyoming_port,
+        speech_recognition = OnnxWhisperSpeechRecognition(
+            arguments.whisper_model_id,
+            cache_dir=arguments.whisper_cache_dir,
         )
         audio = JabraAudioCapture(
             AlsaAudioDeviceBackend(),
