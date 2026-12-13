@@ -70,6 +70,7 @@ def _prepared_setup(
     python = root / "opt/mina/current/bin/python"
     python.parent.mkdir(parents=True)
     python.write_bytes(b"python")
+    python.chmod(0o755)
     unit = root / "etc/systemd/system/mina-voice-input.service"
     unit.parent.mkdir(parents=True)
     unit.write_text("[Unit]\n", encoding="utf-8")
