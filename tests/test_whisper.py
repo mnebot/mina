@@ -1,18 +1,48 @@
+import struct
 import sys
 from pathlib import Path
 from types import ModuleType
 from typing import Optional
 
-import numpy
 import pytest
 
 from mina.voice import VoiceAdapterError
 from mina.whisper import DEFAULT_WHISPER_MODEL_ID, OnnxWhisperSpeechRecognition
 
 
+FLOAT32 = object()
+
+
+class FakeSamples:
+    def __init__(self, values: list[int] | list[float]) -> None:
+        self.values = values
+
+    def astype(self, dtype: object) -> FakeSamples:
+        assert dtype is FLOAT32
+        return FakeSamples([float(value) for value in self.values])
+
+    def __itruediv__(self, divisor: float) -> FakeSamples:
+        self.values = [value / divisor for value in self.values]
+        return self
+
+    def tolist(self) -> list[int] | list[float]:
+        return self.values
+
+
+class FakeNumpy(ModuleType):
+    def __init__(self) -> None:
+        super().__init__("numpy")
+        self.float32 = FLOAT32
+
+    def frombuffer(self, audio: bytes, *, dtype: str) -> FakeSamples:
+        assert dtype == "<i2"
+        sample_count = len(audio) // 2
+        return FakeSamples(list(struct.unpack(f"<{sample_count}h", audio)))
+
+
 class FakeProcessor:
     def __init__(self) -> None:
-        self.audio: Optional[numpy.ndarray] = None
+        self.audio: Optional[FakeSamples] = None
         self.sampling_rate: Optional[int] = None
         self.return_tensors: Optional[str] = None
         self.decoded_ids: object = None
@@ -25,7 +55,7 @@ class FakeProcessor:
         sampling_rate: int,
         return_tensors: str,
     ) -> dict[str, object]:
-        assert isinstance(audio, numpy.ndarray)
+        assert isinstance(audio, FakeSamples)
         self.audio = audio
         self.sampling_rate = sampling_rate
         self.return_tensors = return_tensors
@@ -112,6 +142,7 @@ def install_fake_whisper_dependencies(
     monkeypatch.setitem(sys.modules, "transformers", transformers)
     monkeypatch.setitem(sys.modules, "optimum", optimum)
     monkeypatch.setitem(sys.modules, "optimum.onnxruntime", onnxruntime)
+    monkeypatch.setitem(sys.modules, "numpy", FakeNumpy())
     return calls
 
 
