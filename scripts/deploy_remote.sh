@@ -41,18 +41,40 @@ if [[ ! -d "${systemd_directory}" || -L "${systemd_directory}" ||
     exit 1
 fi
 voice_systemd_unit_source="${systemd_directory}/mina-voice-input.service"
-if [[ -e "${voice_systemd_unit_source}" || -L "${voice_systemd_unit_source}" ]]; then
-    if [[ ! -f "${voice_systemd_unit_source}" || -L "${voice_systemd_unit_source}" ||
-        ! -O "${voice_systemd_unit_source}" ]]; then
-        printf 'Mina voice-input systemd unit source is unsafe; run the one-time service setup/update.\n'
-        exit 1
-    fi
-else
-    voice_systemd_unit_source=
+if [[ ! -f "${voice_systemd_unit_source}" || -L "${voice_systemd_unit_source}" ||
+    ! -O "${voice_systemd_unit_source}" ]]; then
+    printf 'Mina voice-input systemd unit source is missing or unsafe; run the one-time service setup/update.\n'
+    exit 1
+fi
+voice_bootstrap_helper=/usr/local/lib/mina-deploy/scripts/bootstrap_voice_input.py
+if [[ ! -f "${voice_bootstrap_helper}" || -L "${voice_bootstrap_helper}" ||
+    ! -O "${voice_bootstrap_helper}" ]]; then
+    printf 'Mina voice-input bootstrap is missing or unsafe; run the one-time service setup/update.\n'
+    exit 1
+fi
+voice_wake_word_model=/usr/local/lib/mina-deploy/models/mina.onnx
+if [[ ! -f "${voice_wake_word_model}" || -L "${voice_wake_word_model}" ||
+    ! -O "${voice_wake_word_model}" || ! -s "${voice_wake_word_model}" ]]; then
+    printf 'Mina wake-word model is missing or unsafe; run the one-time service setup to install it from wakeword/mina.onnx.\n'
+    printf 'Expected model path: %s\n' \
+        "${voice_wake_word_model}"
+    exit 1
+fi
+voice_wake_word_model_mode="$(stat -c '%a' -- "${voice_wake_word_model}")"
+if [[ "${voice_wake_word_model_mode}" != 600 &&
+    "${voice_wake_word_model_mode}" != 640 &&
+    "${voice_wake_word_model_mode}" != 644 ]]; then
+    printf 'Mina wake-word model must not be group- or world-writable: %s\n' \
+        "${voice_wake_word_model}"
+    exit 1
 fi
 
 if ! command -v systemctl >/dev/null 2>&1; then
     printf 'Mina deployment prerequisite is missing: systemctl.\n'
+    exit 1
+fi
+if ! command -v python3 >/dev/null 2>&1; then
+    printf 'Mina deployment prerequisite is missing: python3.\n'
     exit 1
 fi
 if ! id mina >/dev/null 2>&1; then
@@ -81,6 +103,12 @@ systemd_unit_target=/etc/systemd/system/mina.service
 if [[ ! -f "${systemd_unit_target}" || -L "${systemd_unit_target}" ||
     ! -O "${systemd_unit_target}" ]]; then
     printf 'Installed mina.service is missing or unsafe; run the one-time service setup.\n'
+    exit 1
+fi
+voice_systemd_unit_target=/etc/systemd/system/mina-voice-input.service
+if [[ ! -f "${voice_systemd_unit_target}" || -L "${voice_systemd_unit_target}" ||
+    ! -O "${voice_systemd_unit_target}" ]]; then
+    printf 'Installed mina-voice-input.service is missing or unsafe; run the one-time service setup.\n'
     exit 1
 fi
 
@@ -176,24 +204,10 @@ if [[ -e "${systemd_unit_temp}" || -L "${systemd_unit_temp}" ]]; then
     printf 'Temporary mina.service path already exists; refusing deployment.\n'
     exit 1
 fi
-voice_systemd_unit_target=/etc/systemd/system/mina-voice-input.service
-voice_systemd_unit_temp=
-if [[ -n "${voice_systemd_unit_source}" ]]; then
-    if [[ -L "${voice_systemd_unit_target}" ||
-        ( -e "${voice_systemd_unit_target}" && ! -O "${voice_systemd_unit_target}" ) ]]; then
-        printf 'Installed mina-voice-input.service is unsafe; run the one-time service setup/update.\n'
-        exit 1
-    fi
-    voice_systemd_unit_temp="${voice_systemd_unit_target}.next.$$"
-    if [[ -e "${voice_systemd_unit_temp}" || -L "${voice_systemd_unit_temp}" ]]; then
-        printf 'Temporary mina-voice-input.service path already exists; refusing deployment.\n'
-        exit 1
-    fi
-fi
-voice_input_was_active=false
-if [[ -n "${voice_systemd_unit_source}" ]] &&
-    systemctl is-active --quiet mina-voice-input.service; then
-    voice_input_was_active=true
+voice_systemd_unit_temp="${voice_systemd_unit_target}.next.$$"
+if [[ -e "${voice_systemd_unit_temp}" || -L "${voice_systemd_unit_temp}" ]]; then
+    printf 'Temporary mina-voice-input.service path already exists; refusing deployment.\n'
+    exit 1
 fi
 trap 'if [[ -n "${systemd_unit_temp:-}" ]]; then rm -f -- "${systemd_unit_temp}"; fi
 if [[ -n "${voice_systemd_unit_temp:-}" ]]; then rm -f -- "${voice_systemd_unit_temp}"; fi' EXIT
@@ -201,15 +215,12 @@ install --owner root --group root --mode 0644 \
     "${systemd_unit_source}" "${systemd_unit_temp}"
 mv -Tf -- "${systemd_unit_temp}" "${systemd_unit_target}"
 systemd_unit_temp=
-if [[ -n "${voice_systemd_unit_source}" ]]; then
-    install --owner root --group root --mode 0644 \
-        "${voice_systemd_unit_source}" "${voice_systemd_unit_temp}"
-    mv -Tf -- "${voice_systemd_unit_temp}" "${voice_systemd_unit_target}"
-    voice_systemd_unit_temp=
-fi
+install --owner root --group root --mode 0644 \
+    "${voice_systemd_unit_source}" "${voice_systemd_unit_temp}"
+mv -Tf -- "${voice_systemd_unit_temp}" "${voice_systemd_unit_target}"
+voice_systemd_unit_temp=
 systemctl daemon-reload
 systemctl restart mina.service
-if [[ "${voice_input_was_active}" == true ]]; then
-    systemctl restart mina-voice-input.service
-fi
-printf 'Candidate deployment completed: %s\n' "${version}"
+python3 "${voice_bootstrap_helper}" \
+    --wake-word-model "${voice_wake_word_model}"
+printf 'Candidate deployment and voice-input bootstrap completed: %s\n' "${version}"

@@ -14,6 +14,13 @@ fi
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd -- "${script_dir}/.." && pwd)"
+wake_word_model_source="${repo_root}/wakeword/mina.onnx"
+if [[ ! -f "${wake_word_model_source}" || -L "${wake_word_model_source}" ||
+    ! -s "${wake_word_model_source}" ]]; then
+    printf 'Mina wake-word model is missing or invalid: %s\n' \
+        "${wake_word_model_source}" >&2
+    exit 1
+fi
 
 if ! getent group mina >/dev/null; then
     groupadd --system mina
@@ -31,7 +38,8 @@ install -d --owner root --group mina --mode 0750 /var/log/mina
 install -d --owner mina --group mina --mode 0750 /var/log/mina/output
 install -d --owner root --group root --mode 0755 \
     /usr/local/lib/mina-deploy/systemd \
-    /usr/local/lib/mina-deploy/scripts
+    /usr/local/lib/mina-deploy/scripts \
+    /usr/local/lib/mina-deploy/models
 if [[ ! -e /var/log/mina/service.log ]]; then
     install --owner root --group mina --mode 0660 /dev/null /var/log/mina/service.log
 fi
@@ -52,6 +60,9 @@ install --owner root --group root --mode 0644 \
 install --owner root --group root --mode 0640 \
     "${repo_root}/scripts/bootstrap_voice_input.py" \
     /usr/local/lib/mina-deploy/scripts/bootstrap_voice_input.py
+install --owner root --group root --mode 0640 \
+    "${wake_word_model_source}" \
+    /usr/local/lib/mina-deploy/models/mina.onnx
 
 cli_path=/usr/local/bin/mina
 if [[ -e "${cli_path}" && ! -L "${cli_path}" ]]; then

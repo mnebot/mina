@@ -20,7 +20,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/run/mina /var/log/mina
+ReadWritePaths=/run/mina /var/log/mina /opt/mina/models/huggingface
 
 [Install]
 WantedBy=multi-user.target

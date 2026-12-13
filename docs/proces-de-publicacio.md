@@ -80,7 +80,7 @@ Abans del primer desplegament, prepara cada Raspberry Pi manualment com a admini
    sudo bash scripts/install_systemd_service.sh mina-deploy
    ```
 
-   Aquest pas crea el compte runtime `mina`, instal·la i habilita només `mina.service`, i instal·la `mina-voice-input.service` sense habilitar-la. Desa còpies root-owned de totes dues unitats a `/usr/local/lib/mina-deploy/systemd/` i el helper opcional `bootstrap_voice_input.py` a `/usr/local/lib/mina-deploy/scripts/`; també prepara `/opt/mina/versions`, els logs i l'enllaç CLI. La unitat de veu continua deshabilitada fins que s'executi el bootstrap de veu després d'un desplegament i amb un model local de wake word disponible. El bootstrap de veu no s'executa durant els desplegaments candidats.
+   Aquest pas crea el compte runtime `mina`, instal·la i habilita només `mina.service`, i instal·la `mina-voice-input.service` sense habilitar-la. Desa còpies root-owned de totes dues unitats a `/usr/local/lib/mina-deploy/systemd/`, el helper `bootstrap_voice_input.py` a `/usr/local/lib/mina-deploy/scripts/` i el model `wakeword/mina.onnx` a `/usr/local/lib/mina-deploy/models/mina.onnx`; també prepara `/opt/mina/versions`, els logs i l'enllaç CLI. Durant cada desplegament candidat, el bootstrap copia aquest model a `/opt/mina/models/mina.onnx` i el valida abans d'habilitar el servei de veu.
 3. Instal·la el helper de desplegament com a fitxer root-owned i no modificable per `mina-deploy`:
 
    ```sh
@@ -94,18 +94,21 @@ Abans del primer desplegament, prepara cada Raspberry Pi manualment com a admini
    Actualitza manualment aquests fitxers root-owned quan canviïn els helpers.
    El helper és una còpia root-owned independent del checkout. Quan canviï `deploy_remote.sh`, torna a executar la comanda `sudo install ...` a cada Pi abans del següent desplegament.
 
-   Per actualitzar una Pi existent amb la nova sincronització de servei, instal·la una vegada la versió revisada del helper i prepara la còpia root-owned de la unitat:
+   Per actualitzar una Pi existent, instal·la una vegada les versions revisades dels helpers i prepara les còpies root-owned de totes dues unitats:
 
    ```sh
    sudo install -o root -g root -m 0750 scripts/deploy_remote.sh /usr/local/lib/mina-deploy/scripts/deploy_remote.sh
+   sudo install -o root -g root -m 0640 scripts/bootstrap_voice_input.py /usr/local/lib/mina-deploy/scripts/bootstrap_voice_input.py
    sudo install -d -o root -g root -m 0755 /usr/local/lib/mina-deploy/systemd
+   sudo install -d -o root -g root -m 0755 /usr/local/lib/mina-deploy/models
    sudo install -o root -g root -m 0644 systemd/mina.service /usr/local/lib/mina-deploy/systemd/mina.service
    sudo install -o root -g root -m 0644 systemd/mina-voice-input.service /etc/systemd/system/mina-voice-input.service
    sudo install -o root -g root -m 0644 systemd/mina-voice-input.service /usr/local/lib/mina-deploy/systemd/mina-voice-input.service
+   sudo install -o root -g root -m 0640 wakeword/mina.onnx /usr/local/lib/mina-deploy/models/mina.onnx
    sudo systemctl daemon-reload
    ```
 
-   Des d'aleshores, cada desplegament sincronitza la unitat de text i, si existeix la còpia root-owned, la unitat de veu a `/etc/systemd/system/`; prepara `/var/log/mina/output`, executa `systemctl daemon-reload` i reinicia `mina.service`. Si la unitat de veu ja està activa, també la reinicia; en cas contrari continua deshabilitada. Si canvia qualsevol fitxer `systemd/*.service`, actualitza la còpia root-owned corresponent abans del desplegament següent. Les unitats provenen d'aquestes còpies confiables i no del wheel candidat.
+   Des d'aleshores, cada desplegament sincronitza les dues unitats des de les còpies root-owned, prepara `/var/log/mina/output`, executa `systemctl daemon-reload` i reinicia `mina.service`. Tot seguit executa el bootstrap amb el model root-owned `/usr/local/lib/mina-deploy/models/mina.onnx`; aquest el copia a `/opt/mina/models/mina.onnx`, instal·la les dependències de veu, valida el model, configura el servei i l'habilita amb `systemctl enable --now mina-voice-input.service`. Si canvia qualsevol fitxer `systemd/*.service`, el helper de bootstrap o el model, actualitza les còpies root-owned abans del desplegament següent. Les unitats, el bootstrap i el model provenen de còpies confiables i no del wheel candidat.
 4. Crea la regla sudoers amb `sudo visudo -f /etc/sudoers.d/mina-deploy`:
 
    ```sudoers
@@ -140,7 +143,7 @@ Abans del primer desplegament, prepara cada Raspberry Pi manualment com a admini
 
 En cada desplegament, el workflow selecciona `MINA_PR_TARGETS_JSON` per a una PR i `MINA_TARGETS_JSON` per a un push o una execució manual a `master`. Tots els inventaris han d'identificar l'usuari `mina-deploy`. El helper root-owned comprova que existeixin el compte i `mina.service`, que la unitat executi com a `mina:mina` des de `/opt/mina/current` i que els directoris de desplegament siguin vàlids; si falta un prerequisit, falla amb un error clar en lloc d'instal·lar o configurar el servei.
 
-El helper crea `/opt/mina/versions/mina` només si el venv encara no existeix; si ja hi és, el reutilitza i no el recrea. Instal·la `mina-voice-assistant==<versió candidata>` des de PyPI, reintentant cada 15 segons durant un màxim de 2 minuts. Després sincronitza la unitat systemd des de la còpia root-owned, prepara el directori dels logs de sortida i executa `systemctl daemon-reload` abans de reiniciar `mina.service`. Si la instal·lació continua fallant, el desplegament s'atura abans de canviar l'enllaç o reiniciar el servei. No crea comptes ni habilita el servei en cada run. Cada Pi necessita accés sortint HTTPS a PyPI. Els logs són a `/var/log/mina/deploy.log` i `/var/log/mina/service.log`.
+El helper crea `/opt/mina/versions/mina` només si el venv encara no existeix; si ja hi és, el reutilitza i no el recrea. Instal·la `mina-voice-assistant==<versió candidata>` des de PyPI, reintentant cada 15 segons durant un màxim de 2 minuts. Després sincronitza les dues unitats des de les còpies root-owned, prepara el directori dels logs de sortida i executa `systemctl daemon-reload` abans de reiniciar `mina.service`. A continuació, el bootstrap copia i valida el model root-owned del repositori, instal·la les dependències de veu i habilita `mina-voice-input.service`. Si falla la instal·lació del candidat o el bootstrap, el desplegament s'atura amb error; si la instal·lació del candidat falla, no canvia l'enllaç ni reinicia els serveis. El helper no crea comptes a cada run. Cada Pi necessita accés sortint HTTPS a PyPI i als recursos de Whisper/openWakeWord durant el bootstrap. Els logs són a `/var/log/mina/deploy.log` i `/var/log/mina/service.log`.
 
 Les respostes del Core també s'escriuen a `/var/log/mina/output/mina.log`. La unitat systemd configura `MINA_OUTPUT_LOG_PATH` i l'instal·lador crea `/var/log/mina/output` com a `mina:mina` amb mode `0750`; això permet la rotació sense fer escrivible per `mina` el directori pare. El log de respostes és UTF-8, rotat als 5 MiB amb tres còpies, i els fitxers nous tenen mode `0600`. L'`stdout` del servei continua a `/var/log/mina/service.log`. En execucions fora de systemd, el valor per defecte és `logs/mina.log`; es pot canviar amb `MINA_OUTPUT_LOG_PATH`.
 
