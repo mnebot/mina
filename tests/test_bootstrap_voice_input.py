@@ -109,6 +109,19 @@ def test_bootstrap_installs_assets_configures_and_enables_service(tmp_path: Path
         "--no-deps" in command and "openwakeword==0.6.0" in command
         for command in runner.commands
     )
+    cache_ownership_command = [
+        "chown",
+        "--recursive",
+        "mina:mina",
+        str(root / "opt/mina/models/huggingface"),
+    ]
+    download_index = next(
+        index
+        for index, command in enumerate(runner.commands)
+        if "-c" in command
+        and "snapshot_download" in command[command.index("-c") + 1]
+    )
+    assert runner.commands.index(cache_ownership_command) > download_index
     assert runner.commands[-1] == [
         "systemctl",
         "enable",

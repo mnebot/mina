@@ -16,7 +16,7 @@ Els desplegaments de candidat instal·len i habiliten també el servei de veu. L
 
 ## Model i dependències
 
-El bootstrap instal·la el runtime ONNX, Transformers, PortAudio i les dependències necessàries d'openWakeWord. També descarrega a `/opt/mina/models/huggingface` els fitxers de `onnx-community/whisper-small` que necessita l'adaptador, inclosos els models ONNX int8 separats. El model es carrega des de la memòria cau local i el descodificador es força a català (`ca`); no es contacta amb Wyoming durant la transcripció.
+El bootstrap instal·la el runtime ONNX, Transformers, PortAudio i les dependències necessàries d'openWakeWord. També descarrega a `/opt/mina/models/huggingface` els fitxers de `onnx-community/whisper-small` que necessita l'adaptador, inclosos els models ONNX int8 separats, i deixa la memòria cau sota `mina:mina` perquè el servei hi pugui escriure metadades i bloquejos. La unitat systemd permet l'escriptura en aquesta ruta malgrat `ProtectSystem=strict`. El model es carrega des de la memòria cau local i el descodificador es força a català (`ca`); no es contacta amb Wyoming durant la transcripció.
 
 En Python 3.13 ARM64, no instal·lis l'extra complet `mina-voice-assistant[voice]`: openWakeWord declara `tflite-runtime`, que no té una distribució compatible per a aquesta plataforma. Mina utilitza el backend ONNX; el bootstrap instal·la openWakeWord sense aquesta dependència no utilitzada i instal·la explícitament les seves dependències ONNX.
 

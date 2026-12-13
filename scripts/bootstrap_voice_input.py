@@ -350,6 +350,10 @@ def bootstrap(
         raise BootstrapError(
             "Whisper model cache is incomplete: " + ", ".join(missing_files)
         )
+    _run(
+        ["chown", "--recursive", "mina:mina", str(whisper_cache_path)],
+        runner=runner,
+    )
 
     _install_file(
         wake_word_model_source,
