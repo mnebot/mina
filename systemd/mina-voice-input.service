@@ -10,6 +10,7 @@ Group=mina
 SupplementaryGroups=audio
 WorkingDirectory=/opt/mina/current
 EnvironmentFile=-/etc/mina/voice-input.env
+Environment=HF_HOME=/opt/mina/models/huggingface
 ExecStart=/opt/mina/current/bin/mina-voice-input
 Restart=on-failure
 RestartSec=2
