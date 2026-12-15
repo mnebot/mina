@@ -1,6 +1,6 @@
 import shutil
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
@@ -97,6 +97,12 @@ def test_bootstrap_installs_assets_configures_and_enables_service(tmp_path: Path
         f'MINA_WHISPER_MODEL_ID="{DEFAULT_WHISPER_MODEL_ID}"'
         in env_file.read_text()
     )
+    configured_cache = str(
+        root / "opt/mina/models/huggingface"
+    ).replace("\\", "\\\\")
+    assert (
+        f'HF_HOME="{configured_cache}"' in env_file.read_text()
+    )
     assert (root / "opt/mina/models/mina.onnx").read_bytes() == b"wake model"
     assert runner.commands[0] == [
         "systemctl",
@@ -128,6 +134,27 @@ def test_bootstrap_installs_assets_configures_and_enables_service(tmp_path: Path
         "--now",
         "mina-voice-input.service",
     ]
+
+
+def test_bootstrap_sets_hf_home_to_configured_whisper_cache(
+    tmp_path: Path,
+) -> None:
+    root, source_model, runner = _prepared_setup(tmp_path)
+    whisper_cache = PurePosixPath("/opt/mina/models/custom-huggingface")
+
+    bootstrap(
+        wake_word_model_source=source_model,
+        whisper_cache=whisper_cache,
+        root=root,
+        runner=runner,
+    )
+
+    env_file = root / "etc/mina/voice-input.env"
+    configured_cache = str(
+        root / "opt/mina/models/custom-huggingface"
+    ).replace("\\", "\\\\")
+    assert f'MINA_WHISPER_MODEL_CACHE="{configured_cache}"' in env_file.read_text()
+    assert f'HF_HOME="{configured_cache}"' in env_file.read_text()
 
 
 def test_missing_wake_word_model_leaves_service_disabled(tmp_path: Path) -> None:

@@ -16,7 +16,7 @@ Els desplegaments de candidat instal·len i habiliten també el servei de veu. L
 
 ## Model i dependències
 
-El bootstrap instal·la el runtime ONNX, Transformers, PortAudio i les dependències necessàries d'openWakeWord. També descarrega a `/opt/mina/models/huggingface` els fitxers de `onnx-community/whisper-small` que necessita l'adaptador, inclosos els models ONNX int8 separats, i deixa la memòria cau sota `mina:mina` perquè el servei hi pugui escriure metadades i bloquejos. La unitat systemd permet l'escriptura en aquesta ruta malgrat `ProtectSystem=strict` i hi configura `HF_HOME`, de manera que Hugging Face no intenti llegir el token sota `/home/mina`, inaccessible amb `ProtectHome=true`. El model es carrega des de la memòria cau local i el descodificador es força a català (`ca`); no es contacta amb Wyoming durant la transcripció.
+El bootstrap instal·la el runtime ONNX, Transformers, PortAudio i les dependències necessàries d'openWakeWord. També descarrega a `/opt/mina/models/huggingface` els fitxers de `onnx-community/whisper-small` que necessita l'adaptador, inclosos els models ONNX int8 separats, i deixa la memòria cau sota `mina:mina` perquè el servei hi pugui escriure metadades i bloquejos. El bootstrap configura `HF_HOME` al mateix camí de la memòria cau Whisper a `/etc/mina/voice-input.env`, de manera que Hugging Face no intenti llegir el token sota `/home/mina`, inaccessible amb `ProtectHome=true`. La unitat systemd permet l'escriptura sota `/opt/mina/models` malgrat `ProtectSystem=strict`; els permisos del sistema de fitxers limiten l'escriptura a la memòria cau propietat de `mina`. El model es carrega des de la memòria cau local i el descodificador es força a català (`ca`); no es contacta amb Wyoming durant la transcripció.
 
 En Python 3.13 ARM64, no instal·lis l'extra complet `mina-voice-assistant[voice]`: openWakeWord declara `tflite-runtime`, que no té una distribució compatible per a aquesta plataforma. Mina utilitza el backend ONNX; el bootstrap instal·la openWakeWord sense aquesta dependència no utilitzada i instal·la explícitament les seves dependències ONNX.
 
@@ -41,9 +41,10 @@ Els valors per defecte són:
 | `MINA_WAKE_WORD_MODEL_PATH` | `/opt/mina/models/mina.onnx` |
 | `MINA_WHISPER_MODEL_ID` | `onnx-community/whisper-small` |
 | `MINA_WHISPER_MODEL_CACHE` | `/opt/mina/models/huggingface` |
+| `HF_HOME` | Mateix valor que `MINA_WHISPER_MODEL_CACHE` |
 | `MINA_SOCKET_PATH` | `/run/mina/mina.sock` |
 
-Es poden configurar el nom del dispositiu, l'identificador de Whisper, la memòria cau i el socket mitjançant les variables d'entorn o les opcions `--audio-device`, `--whisper-model-id`, `--whisper-cache` i `--socket-path`. El fitxer font del wake word s'indica amb `--wake-word-model` o `MINA_WAKE_WORD_MODEL_SOURCE`; el camí instal·lat del model és fix. La memòria cau ha de quedar sota `/opt/mina/models` i el socket sota `/run/mina`, que són les ubicacions accessibles per la unitat. El bootstrap escriu aquests valors a `/etc/mina/voice-input.env`, amb permisos `root:mina` i mode `0640`.
+Es poden configurar el nom del dispositiu, l'identificador de Whisper, la memòria cau i el socket mitjançant les variables d'entorn o les opcions `--audio-device`, `--whisper-model-id`, `--whisper-cache` i `--socket-path`. El fitxer font del wake word s'indica amb `--wake-word-model` o `MINA_WAKE_WORD_MODEL_SOURCE`; el camí instal·lat del model és fix. La memòria cau ha de quedar sota `/opt/mina/models` i el socket sota `/run/mina`, que són les ubicacions accessibles per la unitat. El bootstrap escriu aquests valors i `HF_HOME` (igual a la memòria cau configurada) a `/etc/mina/voice-input.env`, amb permisos `root:mina` i mode `0640`.
 
 Per exemple, per seleccionar un nom de dispositiu diferent:
 

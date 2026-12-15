@@ -149,6 +149,7 @@ def _write_environment(
         ("MINA_WAKE_WORD_MODEL_PATH", str(wake_word_model)),
         ("MINA_WHISPER_MODEL_ID", whisper_model_id),
         ("MINA_WHISPER_MODEL_CACHE", str(whisper_cache)),
+        ("HF_HOME", str(whisper_cache)),
         ("MINA_SOCKET_PATH", str(socket_path)),
     )
     descriptor, temporary_name = tempfile.mkstemp(
