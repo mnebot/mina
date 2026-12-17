@@ -81,12 +81,22 @@ class FakeRawInputStream:
 
     def read(self, frames: int) -> tuple[bytes, bool]:
         assert frames == 1280
-        return b"alsa-audio", False
+        return pcm_chunk(frames, 1000), False
 
     def close(self) -> None:
         if self.fail_close:
             raise FakePortAudioError("device close failed")
         self.closed = True
+
+
+class OverflowRawInputStream(FakeRawInputStream):
+    def __init__(self) -> None:
+        super().__init__()
+        self.read_count = 0
+
+    def read(self, frames: int) -> tuple[bytes, bool]:
+        self.read_count += 1
+        return pcm_chunk(frames, 1000), self.read_count == 1
 
 
 class FakeSoundDevice:
@@ -121,6 +131,7 @@ class FakeSoundDevice:
         channels: int,
         dtype: str,
         blocksize: int,
+        latency: str,
     ) -> FakeRawInputStream:
         self.opened_device = device
         self.opened_configuration = {
@@ -128,10 +139,26 @@ class FakeSoundDevice:
             "channels": channels,
             "dtype": dtype,
             "blocksize": blocksize,
+            "latency": latency,
         }
         if self.fail_open:
             raise FakePortAudioError("device unavailable")
         return FakeRawInputStream(fail_close=self.fail_close)
+
+
+class OverflowSoundDevice(FakeSoundDevice):
+    def RawInputStream(
+        self,
+        *,
+        device: int,
+        samplerate: int,
+        channels: int,
+        dtype: str,
+        blocksize: int,
+        latency: str,
+    ) -> OverflowRawInputStream:
+        del device, samplerate, channels, dtype, blocksize, latency
+        return OverflowRawInputStream()
 
 
 def test_alsa_backend_selects_only_alsa_inputs_and_captures() -> None:
@@ -144,8 +171,20 @@ def test_alsa_backend_selects_only_alsa_inputs_and_captures() -> None:
         "channels": 1,
         "dtype": "int16",
         "blocksize": 1280,
+        "latency": "high",
     }
-    assert capture.capture() == b"alsa-audio"
+    assert capture.capture() == pcm_chunk(1280, 1000)
+    capture.close()
+
+
+def test_alsa_backend_recovers_from_input_overflow(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    capture = JabraAudioCapture(AlsaAudioDeviceBackend(OverflowSoundDevice()))
+
+    assert capture.capture() == pcm_chunk(1280, 1000)
+    assert "ALSA input stream overflowed" in caplog.text
+    capture.close()
 
 
 def test_alsa_backend_reports_missing_device_without_fallback() -> None:

@@ -54,7 +54,7 @@ sudo python3 /usr/local/lib/mina-deploy/scripts/bootstrap_voice_input.py \
   --audio-device "Jabra SPEAK 510"
 ```
 
-La unitat afegeix el grup suplementari `audio`. La captura és PCM mono, 16 kHz i 16 bits. Després de detectar `mina`, descarta el bloc que contenia la wake word i captura un utterance nou; s'atura després de 2 segons de silenci (RMS de fins a 500) o als 25 segons, i retalla el silenci final.
+La unitat afegeix el grup suplementari `audio`. La captura és PCM mono, 16 kHz i 16 bits. La lectura d'ALSA funciona contínuament en un fil separat amb latència alta i una cua acotada; si la cua s'omple, es descarten els blocs més antics per mantenir l'àudio recent. Un overflow d'entrada recuperable es registra com a avís i no atura el servei. Després de detectar `mina`, descarta el bloc que contenia la wake word i captura un utterance nou; s'atura després de 2 segons de silenci (RMS de fins a 500) o als 25 segons, i retalla el silenci final.
 
 ## Verificar la transcripció local
 

@@ -1,6 +1,9 @@
 from dataclasses import dataclass
+import logging
 import math
+from queue import Empty, Full, Queue
 import struct
+from threading import Event, Thread
 from typing import Mapping, Protocol, Sequence
 
 
@@ -9,6 +12,10 @@ SAMPLE_WIDTH = 2
 CHANNELS = 1
 WAKE_WORD_FRAME_SAMPLES = 1280
 UTTERANCE_SILENCE_THRESHOLD = 500
+AUDIO_BUFFER_BLOCKS = 32
+
+
+logger = logging.getLogger(__name__)
 
 
 class AudioDeviceError(RuntimeError):
@@ -64,6 +71,7 @@ class _SoundDeviceAPI(Protocol):
         channels: int,
         dtype: str,
         blocksize: int,
+        latency: str,
     ) -> _RawAudioStream: ...
 
 
@@ -71,11 +79,21 @@ class _SoundDeviceInputStream:
     def __init__(self, stream: _RawAudioStream, sounddevice: _SoundDeviceAPI) -> None:
         self._stream = stream
         self._sounddevice = sounddevice
+        self._audio_blocks: Queue[bytes] = Queue(maxsize=AUDIO_BUFFER_BLOCKS)
+        self._pending_audio = bytearray()
+        self._stopping = Event()
+        self._reader_error: Exception | None = None
         try:
             self._stream.start()
         except sounddevice.PortAudioError as error:
             self._stream.close()
             raise OSError("Unable to start ALSA input stream") from error
+        self._reader = Thread(
+            target=self._read_continuously,
+            name="mina-alsa-reader",
+            daemon=True,
+        )
+        self._reader.start()
 
     def capture(self) -> bytes:
         return self.capture_frames(WAKE_WORD_FRAME_SAMPLES)
@@ -83,19 +101,61 @@ class _SoundDeviceInputStream:
     def capture_frames(self, frame_count: int) -> bytes:
         if frame_count < 1:
             raise ValueError("frame_count must be positive")
-        try:
-            audio, overflowed = self._stream.read(frame_count)
-        except self._sounddevice.PortAudioError as error:
-            raise AudioDeviceError("Unable to capture audio from ALSA input") from error
-        if overflowed:
-            raise AudioDeviceError("ALSA input stream overflowed")
+        byte_count = frame_count * SAMPLE_WIDTH
+        while len(self._pending_audio) < byte_count:
+            try:
+                self._pending_audio.extend(
+                    self._audio_blocks.get(timeout=0.1)
+                )
+            except Empty:
+                if self._reader_error is not None:
+                    raise AudioDeviceError(
+                        "Unable to capture audio from ALSA input"
+                    ) from self._reader_error
+                if self._stopping.is_set():
+                    raise AudioDeviceError("ALSA input stream is closed")
+        audio = bytes(self._pending_audio[:byte_count])
+        del self._pending_audio[:byte_count]
         return audio
 
     def close(self) -> None:
+        self._stopping.set()
         try:
             self._stream.close()
         except self._sounddevice.PortAudioError as error:
             raise AudioDeviceError("Unable to close ALSA input stream") from error
+        finally:
+            self._reader.join(timeout=1)
+        if self._reader.is_alive():
+            raise AudioDeviceError("Unable to stop ALSA input reader")
+
+    def _read_continuously(self) -> None:
+        overflow_in_progress = False
+        while not self._stopping.is_set():
+            try:
+                audio, overflowed = self._stream.read(WAKE_WORD_FRAME_SAMPLES)
+            except self._sounddevice.PortAudioError as error:
+                if not self._stopping.is_set():
+                    self._reader_error = error
+                return
+            if overflowed and not overflow_in_progress:
+                logger.warning(
+                    "ALSA input stream overflowed; dropping stale audio when needed"
+                )
+            overflow_in_progress = overflowed
+            if not audio:
+                continue
+            try:
+                self._audio_blocks.put_nowait(audio)
+            except Full:
+                try:
+                    self._audio_blocks.get_nowait()
+                except Empty:
+                    pass
+                try:
+                    self._audio_blocks.put_nowait(audio)
+                except Full:
+                    pass
 
 
 class AlsaAudioDeviceBackend:
@@ -145,6 +205,7 @@ class AlsaAudioDeviceBackend:
                 channels=CHANNELS,
                 dtype="int16",
                 blocksize=WAKE_WORD_FRAME_SAMPLES,
+                latency="high",
             )
         except self._sounddevice.PortAudioError as error:
             raise OSError("Unable to open ALSA input device") from error
