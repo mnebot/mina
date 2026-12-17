@@ -69,6 +69,8 @@ L'arquitectura combina:
 
 El projecte està definit com un backlog funcional. Les configuracions específiques, les automatitzacions i els scripts d'implantació s'hauran d'afegir a mesura que les històries d'usuari es vagin completant.
 
+Per a la configuració provada de la [pantalla GC9A01 a Raspberry Pi](../docs/pantalla-gc9a01.md), consulta la guia breu.
+
 ## CI, publicació i desplegament
 
 El workflow de CI valida els canvis en les PR i els pushos a `master`. Després d'una PR validada de la mateixa repo, es publica una versió candidata a PyPI i es desplega a les Pi de prova. Després del merge, es publica i desplega un nou candidat de `master` als dispositius configurats. Les PRs de forks no publiquen ni despleguen candidats.

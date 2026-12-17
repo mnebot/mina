@@ -1,3 +1,4 @@
+import io
 import json
 import logging
 import socket
@@ -12,10 +13,47 @@ from mina.protocol import MAX_MESSAGE_BYTES, decode_response, encode_request, pr
 from mina.service import _remove_stale_socket, main as service_main, serve
 
 
+@pytest.fixture(autouse=True)
+def isolate_response_log(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("MINA_OUTPUT_LOG_PATH", str(tmp_path / "mina.log"))
+
+
 def test_service_processes_text_through_core() -> None:
     response = process_request(encode_request("encén el llum"))
 
     assert decode_response(response) == "He rebut: encén el llum"
+
+
+def test_service_fans_core_response_out_to_stdout_and_log(tmp_path: Path) -> None:
+    stdout = io.StringIO()
+    log_path = tmp_path / "output" / "mina.log"
+
+    response = process_request(
+        encode_request("encén el llum"),
+        output_log_path=log_path,
+        stdout=stdout,
+    )
+
+    assert decode_response(response) == "He rebut: encén el llum"
+    assert stdout.getvalue() == "He rebut: encén el llum\n"
+    assert json.loads(log_path.read_text(encoding="utf-8"))["response"] == (
+        "He rebut: encén el llum"
+    )
+
+
+def test_service_returns_delivery_error_when_log_cannot_be_written(
+    tmp_path: Path,
+) -> None:
+    blocked_parent = tmp_path / "not-a-directory"
+    blocked_parent.write_text("file", encoding="utf-8")
+
+    response = process_request(
+        encode_request("request"),
+        output_log_path=blocked_parent / "mina.log",
+        stdout=io.StringIO(),
+    )
+
+    assert json.loads(response) == {"error": "Response delivery failed"}
 
 
 def test_service_rejects_malformed_requests_without_echoing_them() -> None:
