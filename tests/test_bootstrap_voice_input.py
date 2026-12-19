@@ -115,6 +115,12 @@ def test_bootstrap_installs_assets_configures_and_enables_service(tmp_path: Path
         "--no-deps" in command and "openwakeword==0.6.0" in command
         for command in runner.commands
     )
+    assert any(
+        "faster-whisper==1.2.1" in command
+        and "webrtcvad-wheels==2.0.14.post1" in command
+        and "requests>=2,<3" in command
+        for command in runner.commands
+    )
     cache_ownership_command = [
         "chown",
         "--recursive",

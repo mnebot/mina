@@ -257,6 +257,31 @@ def test_jabra_audio_capture_stops_after_two_seconds_of_silence() -> None:
     assert len(stream.requested_frames) == 26
 
 
+def test_vad_capture_keeps_short_pauses_and_trims_three_seconds_of_silence() -> None:
+    speech = pcm_chunk(320, 1000)
+    silence = pcm_chunk(320, 0)
+    stream = FakeStream(
+        chunks=[silence, speech] + [silence] * 100 + [speech] + [silence] * 150,
+        sample_value=0,
+    )
+    backend = FakeBackend(
+        [AudioDevice("jabra-1", "Jabra SPEAK 510 USB", has_input=True)],
+        stream=stream,
+    )
+
+    class FakeVad:
+        def is_speech(self, audio: bytes) -> bool:
+            return audio == speech
+
+    capture = JabraAudioCapture(backend, vad=FakeVad())
+
+    assert capture.capture_utterance(silence_duration_seconds=3) == (
+        speech + silence * 100 + speech
+    )
+    assert len(stream.requested_frames) == 253
+    assert set(stream.requested_frames) == {320}
+
+
 def test_jabra_audio_capture_returns_empty_when_no_speech_follows_wake_word() -> None:
     stream = FakeStream(sample_value=0)
     backend = FakeBackend(

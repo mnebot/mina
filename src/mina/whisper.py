@@ -5,7 +5,8 @@ from mina.audio import SAMPLE_RATE
 from mina.voice import VoiceAdapterError
 
 
-DEFAULT_WHISPER_MODEL_ID = "onnx-community/whisper-small"
+DEFAULT_WHISPER_MODEL_ID = "Systran/faster-whisper-tiny"
+DEFAULT_ONNX_WHISPER_MODEL_ID = "onnx-community/whisper-small"
 
 
 class _WhisperFeatures(Protocol):
@@ -42,7 +43,7 @@ class _WhisperModel(Protocol):
 class OnnxWhisperSpeechRecognition:
     def __init__(
         self,
-        model_id: str = DEFAULT_WHISPER_MODEL_ID,
+        model_id: str = DEFAULT_ONNX_WHISPER_MODEL_ID,
         *,
         cache_dir: Path | None = None,
     ) -> None:
@@ -120,3 +121,59 @@ class OnnxWhisperSpeechRecognition:
         if not transcripts or not transcripts[0].strip():
             raise VoiceAdapterError("Local Whisper returned an empty transcript")
         return transcripts[0].strip()
+
+
+class FasterWhisperSpeechRecognition:
+    def __init__(
+        self,
+        model_id: str = DEFAULT_WHISPER_MODEL_ID,
+        *,
+        cache_dir: Path | None = None,
+    ) -> None:
+        if not model_id.strip():
+            raise ValueError("model_id must not be empty")
+        try:
+            import numpy
+            from faster_whisper import WhisperModel
+        except ImportError as error:
+            raise VoiceAdapterError(
+                "Local Whisper dependencies are missing; install "
+                "mina-voice-assistant[voice]"
+            ) from error
+        try:
+            self._model = WhisperModel(
+                model_id,
+                device="cpu",
+                compute_type="int8",
+                cpu_threads=2,
+                download_root=str(cache_dir) if cache_dir is not None else None,
+                local_files_only=True,
+            )
+        except (OSError, RuntimeError, ValueError) as error:
+            raise VoiceAdapterError(
+                f"Unable to load local Whisper model {model_id!r}: {error}"
+            ) from error
+        self._numpy = numpy
+
+    def transcribe(self, audio: bytes, *, language: str) -> str:
+        if not audio:
+            raise VoiceAdapterError("Cannot transcribe an empty utterance")
+        if len(audio) % 2:
+            raise VoiceAdapterError("Audio must contain complete 16-bit PCM samples")
+        try:
+            samples = self._numpy.frombuffer(audio, dtype="<i2").astype(
+                self._numpy.float32
+            )
+            samples /= 32768.0
+            segments, _ = self._model.transcribe(
+                samples,
+                language=None if language == "auto" else language,
+                beam_size=1,
+                vad_filter=False,
+            )
+            transcript = " ".join(segment.text.strip() for segment in segments).strip()
+        except (OSError, RuntimeError, ValueError) as error:
+            raise VoiceAdapterError(f"Local Whisper inference failed: {error}") from error
+        if not transcript:
+            raise VoiceAdapterError("Local Whisper returned an empty transcript")
+        return transcript

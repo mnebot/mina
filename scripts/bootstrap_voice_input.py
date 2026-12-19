@@ -13,27 +13,17 @@ from pathlib import Path, PurePosixPath
 from typing import Callable, Sequence
 
 
-DEFAULT_WHISPER_MODEL_ID = "onnx-community/whisper-small"
+DEFAULT_WHISPER_MODEL_ID = "Systran/faster-whisper-tiny"
 DEFAULT_WHISPER_CACHE = PurePosixPath("/opt/mina/models/huggingface")
 DEFAULT_WAKE_WORD_MODEL = PurePosixPath("/opt/mina/models/mina.onnx")
 DEFAULT_ENV_FILE = PurePosixPath("/etc/mina/voice-input.env")
 DEFAULT_SOCKET_PATH = PurePosixPath("/run/mina/mina.sock")
-CPU_WHEEL_INDEX = "https://download.pytorch.org/whl/cpu"
 
 WHISPER_FILES = (
-    "added_tokens.json",
     "config.json",
-    "generation_config.json",
-    "merges.txt",
-    "normalizer.json",
-    "preprocessor_config.json",
-    "special_tokens_map.json",
+    "model.bin",
     "tokenizer.json",
-    "tokenizer_config.json",
-    "vocab.json",
-    "onnx/decoder_model_int8.onnx",
-    "onnx/decoder_with_past_model_int8.onnx",
-    "onnx/encoder_model_int8.onnx",
+    "vocabulary.txt",
 )
 
 DOWNLOAD_MODELS_SCRIPT = """
@@ -308,11 +298,12 @@ def bootstrap(
         + [
             "--index-url",
             "https://pypi.org/simple",
-            "--extra-index-url",
-            CPU_WHEEL_INDEX,
-            "optimum-onnx[onnxruntime]==0.1.0",
-            "transformers==4.57.1",
+            "faster-whisper==1.2.1",
+            "av==16.1.0",
             "sounddevice==0.5.6",
+            "webrtcvad-wheels==2.0.14.post1",
+            "requests>=2,<3",
+            "tqdm>=4,<5",
             "scipy>=1.3,<2",
             "scikit-learn>=1,<2",
         ],

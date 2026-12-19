@@ -1,6 +1,6 @@
 # Entrada de veu amb Jabra
 
-L'entrada de veu de Mina captura el Jabra SPEAK 510 per ALSA, detecta localment la paraula `mina`, transcriu en català amb Whisper local i envia el text al servei Mina pel socket Unix. No necessita Wyoming i no reprodueix la resposta del Core.
+L'entrada de veu de Mina captura el Jabra SPEAK 510 per ALSA, detecta localment la paraula `mina`, transcriu amb Whisper local i detecció automàtica d'idioma i envia el text al servei Mina pel socket Unix. No necessita Wyoming i no reprodueix la resposta del Core.
 
 ## Requisits
 
@@ -12,11 +12,11 @@ L'entrada de veu de Mina captura el Jabra SPEAK 510 per ALSA, detecta localment 
 
 Els desplegaments de candidat instal·len i habiliten també el servei de veu. L'instal·lador inicial copia `wakeword/mina.onnx` a `/usr/local/lib/mina-deploy/models/mina.onnx`; en cada desplegament, el bootstrap el copia a `/opt/mina/models/mina.onnx` i el valida abans d'habilitar el servei.
 
-> **Limitació del maquinari provat:** la inferència de `onnx-community/whisper-small` va ser aturada pel kernel per manca de memòria en una Raspberry Pi 3 Model B amb 1 GB de RAM. No habilitis el servei en aquesta Pi fins que s'hagi resolt la viabilitat del model o del maquinari i s'hagi completat el benchmark.
+> **Limitació del maquinari:** la inferència anterior de `onnx-community/whisper-small` va ser aturada pel kernel per manca de memòria en una Raspberry Pi 3 Model B amb 1 GB de RAM. El nou backend `faster-whisper` amb `tiny` i int8 encara s'ha de validar físicament en aquesta Pi; no es garanteixen la memòria disponible, la latència ni la qualitat de transcripció.
 
 ## Model i dependències
 
-El bootstrap instal·la el runtime ONNX, Transformers, PortAudio i les dependències necessàries d'openWakeWord. També descarrega a `/opt/mina/models/huggingface` els fitxers de `onnx-community/whisper-small` que necessita l'adaptador, inclosos els models ONNX int8 separats, i deixa la memòria cau sota `mina:mina` perquè el servei hi pugui escriure metadades i bloquejos. El bootstrap configura `HF_HOME` al mateix camí de la memòria cau Whisper a `/etc/mina/voice-input.env`, de manera que Hugging Face no intenti llegir el token sota `/home/mina`, inaccessible amb `ProtectHome=true`. La unitat systemd permet l'escriptura sota `/opt/mina/models` malgrat `ProtectSystem=strict`; els permisos del sistema de fitxers limiten l'escriptura a la memòria cau propietat de `mina`. El model es carrega des de la memòria cau local i el descodificador es força a català (`ca`); no es contacta amb Wyoming durant la transcripció.
+El bootstrap instal·la faster-whisper, WebRTC VAD, PortAudio i les dependències ONNX d'openWakeWord. Descarrega els fitxers CTranslate2 de `Systran/faster-whisper-tiny` a `/opt/mina/models/huggingface` i deixa la memòria cau sota `mina:mina`. El bootstrap configura `HF_HOME` al mateix camí de la memòria cau Whisper a `/etc/mina/voice-input.env`; la unitat permet l'escriptura sota `/opt/mina/models`. La inferència carrega el model només des de la memòria cau local, amb CPU, int8 i detecció automàtica d'idioma. Els models ONNX del backend anterior no són compatibles amb faster-whisper.
 
 En Python 3.13 ARM64, no instal·lis l'extra complet `mina-voice-assistant[voice]`: openWakeWord declara `tflite-runtime`, que no té una distribució compatible per a aquesta plataforma. Mina utilitza el backend ONNX; el bootstrap instal·la openWakeWord sense aquesta dependència no utilitzada i instal·la explícitament les seves dependències ONNX.
 
@@ -31,6 +31,8 @@ sudo python3 /usr/local/lib/mina-deploy/scripts/bootstrap_voice_input.py \
   --wake-word-model /path/to/compatible-mina-model.onnx
 ```
 
+En actualitzar des del backend ONNX anterior, instal·la primer la nova còpia root-owned de `scripts/bootstrap_voice_input.py` a la Pi, tal com indica el [procés de publicació](./proces-de-publicacio.md). El següent desplegament descarregarà el model CTranslate2 i habilitarà el servei; supervisa'n la memòria perquè encara no s'ha validat a la Pi 3.
+
 El bootstrap deshabilita primer el servei de veu, comprova que Mina estigui desplegat i actiu, instal·la les dependències, descarrega i comprova els fitxers de Whisper, copia i valida el model de wake word, escriu la configuració i finalment executa `systemctl enable --now mina-voice-input.service`. Si falta qualsevol prerequisit o falla una descàrrega/validació, no continua ni habilita el servei; si `systemctl` no el pot deshabilitar, el bootstrap informa l'error i s'atura. Es pot tornar a executar després de corregir el problema.
 
 Els valors per defecte són:
@@ -39,7 +41,7 @@ Els valors per defecte són:
 | --- | --- |
 | `MINA_AUDIO_DEVICE_NAME` | `Jabra SPEAK 510` |
 | `MINA_WAKE_WORD_MODEL_PATH` | `/opt/mina/models/mina.onnx` |
-| `MINA_WHISPER_MODEL_ID` | `onnx-community/whisper-small` |
+| `MINA_WHISPER_MODEL_ID` | `Systran/faster-whisper-tiny` |
 | `MINA_WHISPER_MODEL_CACHE` | `/opt/mina/models/huggingface` |
 | `HF_HOME` | Mateix valor que `MINA_WHISPER_MODEL_CACHE` |
 | `MINA_SOCKET_PATH` | `/run/mina/mina.sock` |
@@ -54,7 +56,7 @@ sudo python3 /usr/local/lib/mina-deploy/scripts/bootstrap_voice_input.py \
   --audio-device "Jabra SPEAK 510"
 ```
 
-La unitat afegeix el grup suplementari `audio`. La captura és PCM mono, 16 kHz i 16 bits. La lectura d'ALSA funciona contínuament en un fil separat amb latència alta i una cua acotada; si la cua s'omple, es descarten els blocs més antics per mantenir l'àudio recent. Un overflow d'entrada recuperable es registra com a avís i no atura el servei. Després de detectar `mina`, descarta el bloc que contenia la wake word i captura un utterance nou; s'atura després de 2 segons de silenci (RMS de fins a 500) o als 25 segons, i retalla el silenci final.
+La unitat afegeix el grup suplementari `audio`. La captura és PCM mono, 16 kHz i 16 bits. La lectura d'ALSA funciona contínuament en un fil separat amb latència alta i una cua acotada; si la cua s'omple, es descarten els blocs més antics per mantenir l'àudio recent. Un overflow d'entrada recuperable es registra com a avís i no atura el servei. Després de detectar `mina`, descarta el bloc que contenia la wake word i captura un utterance nou amb WebRTC VAD; s'atura després de 3 segons sense veu o als 25 segons, i retalla el silenci final. La detecció d'idioma automàtica pot ser poc fiable amb frases curtes.
 
 ## Verificar la transcripció local
 
@@ -73,5 +75,7 @@ sudo tail -n 0 -F /var/log/mina/service.log
 ```
 
 Digues una frase sense «mina» i comprova que no apareix una nova línia `Processed text request`. Després digues «mina», fes una pausa breu i pronuncia una ordre de prova en català. La línia `INFO Processed text request` confirma que el text transcrit ha arribat al servei Mina. Revisa `sudo systemctl status mina-voice-input.service` i el registre si hi ha errors d'ALSA, del model o del socket. No cal configurar cap endpoint Wyoming.
+
+Per detectar manca de memòria durant la prova, consulta `free -h` i `sudo journalctl -k -b --no-pager | grep -Ei 'out of memory|oom|killed process'`. Si el kernel mata el procés repetidament, atura el servei amb `sudo systemctl stop mina-voice-input.service`.
 
 Aquest procés només envia text al servei Mina; no instancia un segon Core, no executa TTS ni reprodueix àudio. La prova física amb el Jabra i el maquinari objectiu és necessària: les proves automatitzades amb adaptadors falsos no validen el micròfon ni la capacitat de memòria del dispositiu.

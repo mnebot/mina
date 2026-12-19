@@ -8,12 +8,13 @@ from mina.audio import (
     AlsaAudioDeviceBackend,
     AudioDeviceError,
     JabraAudioCapture,
+    WebRtcVoiceActivityDetector,
 )
 from mina.service import DEFAULT_SOCKET_PATH
 from mina.transcription import MinaServiceTextInput, VoiceTranscriptionRuntime
 from mina.voice import VoiceAdapterError
 from mina.wakeword import OpenWakeWordDetector
-from mina.whisper import DEFAULT_WHISPER_MODEL_ID, OnnxWhisperSpeechRecognition
+from mina.whisper import DEFAULT_WHISPER_MODEL_ID, FasterWhisperSpeechRecognition
 
 
 logger = logging.getLogger(__name__)
@@ -58,19 +59,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
     try:
         wake_word = OpenWakeWordDetector(arguments.wake_word_model)
-        speech_recognition = OnnxWhisperSpeechRecognition(
+        speech_recognition = FasterWhisperSpeechRecognition(
             arguments.whisper_model_id,
             cache_dir=arguments.whisper_cache_dir,
         )
         audio = JabraAudioCapture(
             AlsaAudioDeviceBackend(),
             device_name=arguments.audio_device,
+            vad=WebRtcVoiceActivityDetector(),
         )
         runtime = VoiceTranscriptionRuntime(
             audio,
             wake_word,
             speech_recognition,
             MinaServiceTextInput(arguments.socket_path),
+            language="auto",
+            silence_duration_seconds=3,
         )
     except (AudioDeviceError, VoiceAdapterError, ValueError) as error:
         logger.error("Unable to start Mina voice input: %s", error)

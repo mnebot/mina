@@ -131,6 +131,23 @@ def test_transcription_runtime_does_not_transcribe_without_wake_word() -> None:
     assert text_input.requests == []
 
 
+def test_transcription_runtime_supports_auto_language_and_longer_pause() -> None:
+    audio = RecordingAudio([])
+    recognition = RecordingSpeechRecognition([])
+    runtime = VoiceTranscriptionRuntime(
+        audio,
+        RecordingWakeWord([], detected=True),
+        recognition,
+        RecordingTextInput([]),
+        language="auto",
+        silence_duration_seconds=3,
+    )
+
+    assert runtime.process_once() is True
+    assert recognition.language == "auto"
+    assert audio.capture_options == (3, 25, 500)
+
+
 def test_transcription_runtime_uses_mina_text_client_without_voice_output(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

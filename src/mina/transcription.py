@@ -32,11 +32,17 @@ class VoiceTranscriptionRuntime:
         wake_word: WakeWordPort,
         speech_recognition: SpeechRecognitionPort,
         text_input: TextInputPort,
+        *,
+        language: str = "ca",
+        silence_duration_seconds: int = 2,
     ) -> None:
         self._audio = audio
-        self._input = WakeWordTriggeredAudioInput(audio, wake_word)
+        self._input = WakeWordTriggeredAudioInput(
+            audio, wake_word, silence_duration_seconds=silence_duration_seconds
+        )
         self._speech_recognition = speech_recognition
         self._text_input = text_input
+        self._language = language
 
     def process_once(self) -> bool:
         utterance = self._input.capture_utterance()
@@ -45,7 +51,7 @@ class VoiceTranscriptionRuntime:
 
         transcript = self._speech_recognition.transcribe(
             utterance,
-            language="ca",
+            language=self._language,
         )
         if not transcript.strip():
             raise VoiceAdapterError("Speech recognition returned an empty transcript")

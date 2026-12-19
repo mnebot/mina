@@ -38,15 +38,20 @@ class WakeWordTriggeredAudioInput:
         self,
         audio: PostWakeAudioCapturePort,
         wake_word: WakeWordPort,
+        *,
+        silence_duration_seconds: int = 2,
     ) -> None:
         self._audio = audio
         self._wake_word = wake_word
+        self._silence_duration_seconds = silence_duration_seconds
 
     def capture_utterance(self) -> Optional[bytes]:
         wake_word_audio = self._audio.capture()
         if not self._wake_word.is_detected(wake_word_audio):
             return None
-        utterance = self._audio.capture_utterance()
+        utterance = self._audio.capture_utterance(
+            silence_duration_seconds=self._silence_duration_seconds
+        )
         return utterance or None
 
 

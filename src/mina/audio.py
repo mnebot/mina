@@ -11,6 +11,7 @@ SAMPLE_RATE = 16000
 SAMPLE_WIDTH = 2
 CHANNELS = 1
 WAKE_WORD_FRAME_SAMPLES = 1280
+VAD_FRAME_SAMPLES = 320
 UTTERANCE_SILENCE_THRESHOLD = 500
 AUDIO_BUFFER_BLOCKS = 32
 
@@ -46,6 +47,30 @@ class AudioDeviceBackend(Protocol):
 
     def open_input(self, identifier: str) -> AudioInputStream:
         """Open an input stream for the specified device."""
+
+
+class VoiceActivityDetector(Protocol):
+    def is_speech(self, audio: bytes) -> bool:
+        """Return whether a 20 ms PCM frame contains speech."""
+
+
+class WebRtcVoiceActivityDetector:
+    def __init__(self) -> None:
+        try:
+            import _webrtcvad
+            import webrtcvad
+        except ImportError as error:
+            raise AudioDeviceError(
+                "Voice activity detection is unavailable; install the voice dependencies"
+            ) from error
+        self._vad = webrtcvad.Vad(2)
+        self._error_type = _webrtcvad.Error
+
+    def is_speech(self, audio: bytes) -> bool:
+        try:
+            return self._vad.is_speech(audio, SAMPLE_RATE)
+        except self._error_type as error:
+            raise AudioDeviceError("Voice activity detection failed") from error
 
 
 class _RawAudioStream(Protocol):
@@ -218,6 +243,7 @@ class JabraAudioCapture:
         backend: AudioDeviceBackend,
         *,
         device_name: str = "Jabra SPEAK 510",
+        vad: VoiceActivityDetector | None = None,
     ) -> None:
         if not device_name.strip():
             raise ValueError("device_name must not be empty")
@@ -238,6 +264,7 @@ class JabraAudioCapture:
             )
 
         device = matches[0]
+        self._vad = vad
         try:
             self._stream = backend.open_input(device.identifier)
         except OSError as error:
@@ -269,7 +296,8 @@ class JabraAudioCapture:
         utterance = bytearray()
 
         while frames_remaining:
-            frame_count = min(WAKE_WORD_FRAME_SAMPLES, frames_remaining)
+            block_samples = VAD_FRAME_SAMPLES if self._vad else WAKE_WORD_FRAME_SAMPLES
+            frame_count = min(block_samples, frames_remaining)
             audio = self._stream.capture_frames(frame_count)
             if len(audio) != frame_count * SAMPLE_WIDTH:
                 raise AudioDeviceError(
@@ -277,7 +305,12 @@ class JabraAudioCapture:
                 )
             frames_remaining -= frame_count
 
-            if self._is_silent(audio, silence_threshold):
+            is_speech = (
+                self._vad.is_speech(audio)
+                if self._vad
+                else not self._is_silent(audio, silence_threshold)
+            )
+            if not is_speech:
                 if speech_detected:
                     silent_frames += frame_count
                     utterance.extend(audio)

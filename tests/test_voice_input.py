@@ -36,8 +36,8 @@ def test_voice_input_cli_uses_systemd_environment_and_stops_cleanly(
             calls["whisper"] = (model_id, cache_dir)
 
     class FakeAudio:
-        def __init__(self, backend: object, *, device_name: str) -> None:
-            calls["audio"] = (backend, device_name)
+        def __init__(self, backend: object, *, device_name: str, vad: object) -> None:
+            calls["audio"] = (backend, device_name, vad)
 
     class FakeTextInput:
         def __init__(self, socket_path: Path) -> None:
@@ -50,6 +50,9 @@ def test_voice_input_cli_uses_systemd_environment_and_stops_cleanly(
             wake_word: FakeWakeWord,
             speech_recognition: FakeSpeechRecognition,
             text_input: FakeTextInput,
+            *,
+            language: str,
+            silence_duration_seconds: int,
         ) -> None:
             calls["runtime"] = (
                 audio,
@@ -57,6 +60,7 @@ def test_voice_input_cli_uses_systemd_environment_and_stops_cleanly(
                 speech_recognition,
                 text_input,
             )
+            calls["options"] = (language, silence_duration_seconds)
 
         def process_once(self) -> bool:
             raise KeyboardInterrupt
@@ -65,11 +69,12 @@ def test_voice_input_cli_uses_systemd_environment_and_stops_cleanly(
             calls["closed"] = True
 
     monkeypatch.setattr(voice_input_module, "AlsaAudioDeviceBackend", lambda: "alsa")
+    monkeypatch.setattr(voice_input_module, "WebRtcVoiceActivityDetector", lambda: "vad")
     monkeypatch.setattr(voice_input_module, "JabraAudioCapture", FakeAudio)
     monkeypatch.setattr(voice_input_module, "OpenWakeWordDetector", FakeWakeWord)
     monkeypatch.setattr(
         voice_input_module,
-        "OnnxWhisperSpeechRecognition",
+        "FasterWhisperSpeechRecognition",
         FakeSpeechRecognition,
     )
     monkeypatch.setattr(voice_input_module, "MinaServiceTextInput", FakeTextInput)
@@ -80,7 +85,7 @@ def test_voice_input_cli_uses_systemd_environment_and_stops_cleanly(
     socket_path = tmp_path / "mina.sock"
     monkeypatch.setenv("MINA_AUDIO_DEVICE_NAME", "Jabra SPEAK 510")
     monkeypatch.setenv("MINA_WAKE_WORD_MODEL_PATH", str(model_path))
-    monkeypatch.setenv("MINA_WHISPER_MODEL_ID", "onnx-community/whisper-small")
+    monkeypatch.setenv("MINA_WHISPER_MODEL_ID", "Systran/faster-whisper-tiny")
     monkeypatch.setenv("MINA_WHISPER_MODEL_CACHE", str(whisper_cache))
     monkeypatch.setenv("MINA_SOCKET_PATH", str(socket_path))
 
@@ -89,10 +94,11 @@ def test_voice_input_cli_uses_systemd_environment_and_stops_cleanly(
     assert result == 0
     assert calls["model_path"] == model_path
     assert calls["whisper"] == (
-        "onnx-community/whisper-small",
+        "Systran/faster-whisper-tiny",
         whisper_cache,
     )
-    assert calls["audio"] == ("alsa", "Jabra SPEAK 510")
+    assert calls["audio"] == ("alsa", "Jabra SPEAK 510", "vad")
+    assert calls["options"] == ("auto", 3)
     assert calls["socket_path"] == socket_path
     assert calls["closed"] is True
 
@@ -126,6 +132,7 @@ def test_voice_input_logs_operational_failures(
             pass
 
     monkeypatch.setattr(voice_input_module, "AlsaAudioDeviceBackend", lambda: object())
+    monkeypatch.setattr(voice_input_module, "WebRtcVoiceActivityDetector", fake_component)
     monkeypatch.setattr(
         voice_input_module,
         "JabraAudioCapture",
@@ -140,7 +147,7 @@ def test_voice_input_logs_operational_failures(
     monkeypatch.setattr(voice_input_module, "VoiceTranscriptionRuntime", FailingRuntime)
     monkeypatch.setattr(
         voice_input_module,
-        "OnnxWhisperSpeechRecognition",
+        "FasterWhisperSpeechRecognition",
         fake_component,
     )
 
@@ -162,7 +169,7 @@ def test_voice_input_logs_operational_failures(
         ("JabraAudioCapture", AudioDeviceError("ALSA device unavailable")),
         ("OpenWakeWordDetector", VoiceAdapterError("wake-word model unavailable")),
         (
-            "OnnxWhisperSpeechRecognition",
+            "FasterWhisperSpeechRecognition",
             VoiceAdapterError("local Whisper model unavailable"),
         ),
     ],
@@ -182,6 +189,7 @@ def test_voice_input_logs_startup_adapter_failures(
         raise failure
 
     monkeypatch.setattr(voice_input_module, "AlsaAudioDeviceBackend", lambda: object())
+    monkeypatch.setattr(voice_input_module, "WebRtcVoiceActivityDetector", fake_component)
     monkeypatch.setattr(
         voice_input_module,
         "JabraAudioCapture",
@@ -194,7 +202,7 @@ def test_voice_input_logs_startup_adapter_failures(
     )
     monkeypatch.setattr(
         voice_input_module,
-        "OnnxWhisperSpeechRecognition",
+        "FasterWhisperSpeechRecognition",
         fake_component,
     )
     monkeypatch.setattr(voice_input_module, component, fail_to_start)

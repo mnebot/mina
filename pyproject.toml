@@ -21,9 +21,10 @@ mina-voice-input = "mina.voice_input:main"
 [project.optional-dependencies]
 voice = [
     "openwakeword==0.6.0",
-    "optimum-onnx[onnxruntime]==0.1.0",
+    "faster-whisper==1.2.1",
+    "av==16.1.0",
     "sounddevice==0.5.6",
-    "transformers==4.57.1",
+    "webrtcvad-wheels==2.0.14.post1",
 ]
 test = ["pytest==9.2.0"]
 
