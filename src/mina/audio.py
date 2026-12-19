@@ -160,8 +160,7 @@ class _SoundDeviceInputStream:
             try:
                 audio, overflowed = self._stream.read(WAKE_WORD_FRAME_SAMPLES)
             except self._sounddevice.PortAudioError as error:
-                if not self._stopping.is_set():
-                    self._reader_error = error
+                self._record_reader_error(error)
                 return
             if overflowed and not overflow_in_progress:
                 logger.warning(
@@ -170,17 +169,29 @@ class _SoundDeviceInputStream:
             overflow_in_progress = overflowed
             if not audio:
                 continue
-            try:
-                self._audio_blocks.put_nowait(audio)
-            except Full:
-                try:
-                    self._audio_blocks.get_nowait()
-                except Empty:
-                    pass
-                try:
-                    self._audio_blocks.put_nowait(audio)
-                except Full:
-                    pass
+            self._queue_latest(audio)
+
+    def _record_reader_error(self, error: Exception) -> None:
+        if not self._stopping.is_set():
+            self._reader_error = error
+
+    def _queue_latest(self, audio: bytes) -> None:
+        if not self._try_queue(audio):
+            self._discard_oldest()
+            self._try_queue(audio)
+
+    def _try_queue(self, audio: bytes) -> bool:
+        try:
+            self._audio_blocks.put_nowait(audio)
+        except Full:
+            return False
+        return True
+
+    def _discard_oldest(self) -> None:
+        try:
+            self._audio_blocks.get_nowait()
+        except Empty:
+            pass
 
 
 class AlsaAudioDeviceBackend:
@@ -282,12 +293,9 @@ class JabraAudioCapture:
         max_duration_seconds: int = 25,
         silence_threshold: int = UTTERANCE_SILENCE_THRESHOLD,
     ) -> bytes:
-        if silence_duration_seconds < 1:
-            raise ValueError("silence_duration_seconds must be positive")
-        if max_duration_seconds < 1:
-            raise ValueError("max_duration_seconds must be positive")
-        if silence_threshold < 0:
-            raise ValueError("silence_threshold must not be negative")
+        self._validate_capture_settings(
+            silence_duration_seconds, max_duration_seconds, silence_threshold
+        )
 
         silence_frames_required = SAMPLE_RATE * silence_duration_seconds
         frames_remaining = SAMPLE_RATE * max_duration_seconds
@@ -298,31 +306,65 @@ class JabraAudioCapture:
         while frames_remaining:
             block_samples = VAD_FRAME_SAMPLES if self._vad else WAKE_WORD_FRAME_SAMPLES
             frame_count = min(block_samples, frames_remaining)
-            audio = self._stream.capture_frames(frame_count)
-            if len(audio) != frame_count * SAMPLE_WIDTH:
-                raise AudioDeviceError(
-                    "ALSA input returned an incomplete PCM audio block"
-                )
+            audio = self._capture_frame(frame_count)
             frames_remaining -= frame_count
 
-            is_speech = (
-                self._vad.is_speech(audio)
-                if self._vad
-                else not self._is_silent(audio, silence_threshold)
+            speech_detected, silent_frames = self._append_frame(
+                utterance,
+                audio,
+                frame_count,
+                speech_detected,
+                silent_frames,
+                silence_threshold,
             )
-            if not is_speech:
-                if speech_detected:
-                    silent_frames += frame_count
-                    utterance.extend(audio)
-                    if silent_frames >= silence_frames_required:
-                        del utterance[-silent_frames * SAMPLE_WIDTH :]
-                        break
-            else:
-                speech_detected = True
-                silent_frames = 0
-                utterance.extend(audio)
+            if speech_detected and silent_frames >= silence_frames_required:
+                del utterance[-silent_frames * SAMPLE_WIDTH :]
+                break
 
         return bytes(utterance)
+
+    @staticmethod
+    def _validate_capture_settings(
+        silence_duration_seconds: int,
+        max_duration_seconds: int,
+        silence_threshold: int,
+    ) -> None:
+        if silence_duration_seconds < 1:
+            raise ValueError("silence_duration_seconds must be positive")
+        if max_duration_seconds < 1:
+            raise ValueError("max_duration_seconds must be positive")
+        if silence_threshold < 0:
+            raise ValueError("silence_threshold must not be negative")
+
+    def _capture_frame(self, frame_count: int) -> bytes:
+        audio = self._stream.capture_frames(frame_count)
+        if len(audio) != frame_count * SAMPLE_WIDTH:
+            raise AudioDeviceError(
+                "ALSA input returned an incomplete PCM audio block"
+            )
+        return audio
+
+    def _append_frame(
+        self,
+        utterance: bytearray,
+        audio: bytes,
+        frame_count: int,
+        speech_detected: bool,
+        silent_frames: int,
+        silence_threshold: int,
+    ) -> tuple[bool, int]:
+        is_speech = (
+            self._vad.is_speech(audio)
+            if self._vad
+            else not self._is_silent(audio, silence_threshold)
+        )
+        if is_speech:
+            utterance.extend(audio)
+            return True, 0
+        if not speech_detected:
+            return False, 0
+        utterance.extend(audio)
+        return True, silent_frames + frame_count
 
     def close(self) -> None:
         self._stream.close()

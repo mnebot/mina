@@ -6,9 +6,10 @@ from pathlib import Path
 
 from packaging.version import InvalidVersion, Version
 
+_PROJECT_FILE_NAME = "pyproject.toml"
 _PROJECT_FILES = {
-    "pyproject.toml": Path("pyproject.toml"),
-    "source/pyproject.toml": Path("source") / "pyproject.toml",
+    _PROJECT_FILE_NAME: Path(_PROJECT_FILE_NAME),
+    f"source/{_PROJECT_FILE_NAME}": Path("source") / _PROJECT_FILE_NAME,
 }
 
 
@@ -74,7 +75,7 @@ def set_project_version(project_file: Path, version: str) -> None:
             matches.append(index)
 
     if len(matches) != 1:
-        raise ValueError("pyproject.toml must contain one static project.version")
+        raise ValueError(f"{_PROJECT_FILE_NAME} must contain one static project.version")
 
     index = matches[0]
     match = version_line.match(lines[index].rstrip("\r\n"))
@@ -103,7 +104,7 @@ def main() -> int:
     parser.add_argument(
         "--project-file",
         type=_project_file_argument,
-        default=Path("pyproject.toml"),
+        default=Path(_PROJECT_FILE_NAME),
     )
     parser.add_argument("--write-project-version", action="store_true")
     parser.add_argument(

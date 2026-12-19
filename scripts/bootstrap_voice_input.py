@@ -185,56 +185,14 @@ def bootstrap(
     environment_file = _system_path(root, DEFAULT_ENV_FILE)
     models_directory = wake_word_model.parent
 
-    if not service_unit.exists() and not service_unit.is_symlink():
-        raise BootstrapError(
-            "mina-voice-input.service is not installed; run the Mina service setup first"
-        )
-
-    disable_result = _run(
-        ["systemctl", "disable", "--now", "mina-voice-input.service"],
-        runner=runner,
-        check=False,
-    )
-    if disable_result.returncode:
-        detail = (disable_result.stderr or "").strip()
-        raise BootstrapError(
-            "Unable to leave mina-voice-input.service disabled"
-            + (f": {detail}" if detail else "")
-        )
-    if not service_unit.is_file() or service_unit.is_symlink():
-        raise BootstrapError("Installed mina-voice-input.service is unsafe")
-
-    if (
-        wake_word_model_source is None
-        or not wake_word_model_source.is_file()
-        or wake_word_model_source.is_symlink()
-        or wake_word_model_source.stat().st_size == 0
-    ):
-        raise BootstrapError(
-            "A local `mina` wake-word model is required; set "
-            "MINA_WAKE_WORD_MODEL_SOURCE to a compatible ONNX model file"
-        )
-    if not whisper_cache.is_absolute() or not socket_path.is_absolute():
-        raise BootstrapError("Whisper cache and Mina socket paths must be absolute")
-    if not whisper_model_id.strip():
-        raise BootstrapError("MINA_WHISPER_MODEL_ID must not be empty")
-    try:
-        whisper_cache.relative_to(DEFAULT_WAKE_WORD_MODEL.parent)
-    except ValueError as error:
-        raise BootstrapError(
-            "MINA_WHISPER_MODEL_CACHE must be inside /opt/mina/models"
-        ) from error
-    try:
-        socket_path.relative_to(PurePosixPath("/run/mina"))
-    except ValueError as error:
-        raise BootstrapError("MINA_SOCKET_PATH must be inside /run/mina") from error
-    for value in (
+    _disable_service(service_unit, runner)
+    _validate_bootstrap_settings(
+        wake_word_model_source,
         whisper_model_id,
         audio_device_name,
-        str(whisper_cache),
-        str(socket_path),
-    ):
-        _systemd_value(value)
+        whisper_cache,
+        socket_path,
+    )
     whisper_cache_path = _system_path(root, whisper_cache)
     for path in (models_directory, whisper_cache_path, environment_file.parent):
         _reject_symlink_components(path, root)
@@ -247,27 +205,7 @@ def bootstrap(
     _run(["getent", "group", "mina"], runner=runner)
     _run(["systemctl", "is-active", "--quiet", "mina.service"], runner=runner)
 
-    portaudio_status = _run(
-        ["dpkg-query", "-W", "-f=${Status}", "libportaudio2"],
-        runner=runner,
-        capture_output=True,
-        check=False,
-    )
-    if (
-        portaudio_status.returncode
-        or portaudio_status.stdout.strip() != "install ok installed"
-    ):
-        _run(["apt-get", "update"], runner=runner)
-        _run(
-            [
-                "apt-get",
-                "install",
-                "--yes",
-                "--no-install-recommends",
-                "libportaudio2",
-            ],
-            runner=runner,
-        )
+    _ensure_portaudio(runner)
     _run(
         [
             "install",
@@ -371,6 +309,93 @@ def bootstrap(
     _run(["systemctl", "daemon-reload"], runner=runner)
     _run(
         ["systemctl", "enable", "--now", "mina-voice-input.service"],
+        runner=runner,
+    )
+
+
+def _disable_service(service_unit: Path, runner: CommandRunner) -> None:
+    if not service_unit.exists() and not service_unit.is_symlink():
+        raise BootstrapError(
+            "mina-voice-input.service is not installed; run the Mina service setup first"
+        )
+    result = _run(
+        ["systemctl", "disable", "--now", "mina-voice-input.service"],
+        runner=runner,
+        check=False,
+    )
+    if result.returncode:
+        detail = (result.stderr or "").strip()
+        suffix = f": {detail}" if detail else ""
+        raise BootstrapError(
+            f"Unable to leave mina-voice-input.service disabled{suffix}"
+        )
+    if not service_unit.is_file() or service_unit.is_symlink():
+        raise BootstrapError("Installed mina-voice-input.service is unsafe")
+
+
+def _validate_bootstrap_settings(
+    wake_word_model_source: Path | None,
+    whisper_model_id: str,
+    audio_device_name: str,
+    whisper_cache: Path | PurePosixPath,
+    socket_path: Path | PurePosixPath,
+) -> None:
+    if (
+        wake_word_model_source is None
+        or not wake_word_model_source.is_file()
+        or wake_word_model_source.is_symlink()
+        or wake_word_model_source.stat().st_size == 0
+    ):
+        raise BootstrapError(
+            "A local `mina` wake-word model is required; set "
+            "MINA_WAKE_WORD_MODEL_SOURCE to a compatible ONNX model file"
+        )
+    if not whisper_cache.is_absolute() or not socket_path.is_absolute():
+        raise BootstrapError("Whisper cache and Mina socket paths must be absolute")
+    if not whisper_model_id.strip():
+        raise BootstrapError("MINA_WHISPER_MODEL_ID must not be empty")
+    _validate_path_scope(whisper_cache, DEFAULT_WAKE_WORD_MODEL.parent)
+    _validate_path_scope(socket_path, PurePosixPath("/run/mina"))
+    for value in (
+        whisper_model_id,
+        audio_device_name,
+        str(whisper_cache),
+        str(socket_path),
+    ):
+        _systemd_value(value)
+
+
+def _validate_path_scope(
+    path: Path | PurePosixPath, allowed_parent: Path | PurePosixPath
+) -> None:
+    try:
+        path.relative_to(allowed_parent)
+    except ValueError as error:
+        if allowed_parent == DEFAULT_WAKE_WORD_MODEL.parent:
+            setting = "MINA_WHISPER_MODEL_CACHE"
+        else:
+            setting = "MINA_SOCKET_PATH"
+        raise BootstrapError(f"{setting} must be inside {allowed_parent}") from error
+
+
+def _ensure_portaudio(runner: CommandRunner) -> None:
+    status = _run(
+        ["dpkg-query", "-W", "-f=${Status}", "libportaudio2"],
+        runner=runner,
+        capture_output=True,
+        check=False,
+    )
+    if status.returncode == 0 and status.stdout.strip() == "install ok installed":
+        return
+    _run(["apt-get", "update"], runner=runner)
+    _run(
+        [
+            "apt-get",
+            "install",
+            "--yes",
+            "--no-install-recommends",
+            "libportaudio2",
+        ],
         runner=runner,
     )
 
