@@ -8,8 +8,9 @@ from mina.voice import VoiceAdapterError
 from mina.whisper import FasterWhisperSpeechRecognition
 
 
-def test_faster_whisper_loads_local_int8_model_and_transcribes_auto_language(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize(("language", "expected_language"), [("auto", None), ("ca", "ca")])
+def test_faster_whisper_loads_local_int8_model_and_transcribes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, language: str, expected_language: str | None
 ) -> None:
     calls: dict[str, object] = {}
 
@@ -38,7 +39,7 @@ def test_faster_whisper_loads_local_int8_model_and_transcribes_auto_language(
     monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=FakeModel))
     recognizer = FasterWhisperSpeechRecognition("test/model", cache_dir=tmp_path)
 
-    assert recognizer.transcribe(b"\x00\x00\x00\x40", language="auto") == "hola món"
+    assert recognizer.transcribe(b"\x00\x00\x00\x40", language=language) == "hola món"
     assert calls["model"] == (
         "test/model",
         {
@@ -50,7 +51,9 @@ def test_faster_whisper_loads_local_int8_model_and_transcribes_auto_language(
         },
     )
     assert calls["audio"] is samples
-    assert calls["options"] == {"language": None, "beam_size": 1, "vad_filter": False}
+    assert calls["options"] == {
+        "language": expected_language, "beam_size": 1, "vad_filter": False
+    }
 
 
 def test_faster_whisper_reports_lazy_inference_failure(

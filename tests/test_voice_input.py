@@ -98,7 +98,7 @@ def test_voice_input_cli_uses_systemd_environment_and_stops_cleanly(
         whisper_cache,
     )
     assert calls["audio"] == ("alsa", "Jabra SPEAK 510", "vad")
-    assert calls["options"] == ("auto", 3)
+    assert calls["options"] == ("ca", 3)
     assert calls["socket_path"] == socket_path
     assert calls["closed"] is True
 

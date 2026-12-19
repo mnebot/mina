@@ -73,7 +73,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             wake_word,
             speech_recognition,
             MinaServiceTextInput(arguments.socket_path),
-            language="auto",
+            language="ca",
             silence_duration_seconds=3,
         )
     except (AudioDeviceError, VoiceAdapterError, ValueError) as error:
