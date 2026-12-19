@@ -70,14 +70,15 @@ def serve(
 
 def main() -> int:
     parser = argparse.ArgumentParser(prog="mina-service")
-    parser.parse_args()
+    parser.add_argument("--socket-path", type=Path, default=DEFAULT_SOCKET_PATH)
+    arguments = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     stop_event = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop_event.set())
     signal.signal(signal.SIGINT, lambda *_: stop_event.set())
     try:
-        serve(stop_event=stop_event)
+        serve(arguments.socket_path, stop_event=stop_event)
     except OSError as error:
         parser.exit(1, f"mina-service: {error}\n")
     except RuntimeError as error:

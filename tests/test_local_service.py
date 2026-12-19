@@ -247,7 +247,26 @@ def test_service_main_runs_with_default_socket(monkeypatch) -> None:
 
     assert service_main() == 0
     assert len(calls) == 1
-    assert calls[0][0] == ()
+    assert calls[0][0] == (Path("/run/mina/mina.sock"),)
+    assert isinstance(calls[0][1]["stop_event"], threading.Event)
+
+
+def test_service_main_accepts_configured_socket_path(monkeypatch, tmp_path) -> None:
+    socket_path = tmp_path / "mina.sock"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["mina-service", "--socket-path", str(socket_path)],
+    )
+    monkeypatch.setattr("mina.service.signal.signal", lambda *_args: None)
+    calls = []
+    monkeypatch.setattr(
+        "mina.service.serve",
+        lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
+
+    assert service_main() == 0
+    assert calls[0][0] == (socket_path,)
     assert isinstance(calls[0][1]["stop_event"], threading.Event)
 
 
