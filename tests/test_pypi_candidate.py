@@ -149,6 +149,11 @@ def test_published_candidate_propagates_non_404_http_errors(monkeypatch) -> None
 
 
 def test_pypi_candidate_cli_writes_github_output(monkeypatch, tmp_path, capsys) -> None:
+    monkeypatch.chdir(tmp_path)
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    wheel = dist / "mina_voice_assistant-0.2.0.dev1-py3-none-any.whl"
+    wheel.write_bytes(b"wheel")
     output = tmp_path / "github-output"
     monkeypatch.setattr(
         "scripts.check_pypi_candidate.candidate_upload_required",
@@ -160,8 +165,6 @@ def test_pypi_candidate_cli_writes_github_output(monkeypatch, tmp_path, capsys) 
             "check_pypi_candidate",
             "--version",
             "0.2.0.dev1",
-            "--wheel",
-            str(tmp_path / "wheel.whl"),
             "--github-output",
             str(output),
         ],
@@ -170,3 +173,17 @@ def test_pypi_candidate_cli_writes_github_output(monkeypatch, tmp_path, capsys) 
     assert main() == 0
     assert output.read_text(encoding="utf-8") == "upload=false\n"
     assert capsys.readouterr().out == "upload=false\n"
+
+
+def test_pypi_candidate_cli_requires_exactly_one_wheel(
+    monkeypatch, tmp_path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        "sys.argv",
+        ["check_pypi_candidate", "--version", "0.2.0.dev1"],
+    )
+
+    with pytest.raises(SystemExit) as raised:
+        main()
+    assert raised.value.code == 2

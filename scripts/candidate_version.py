@@ -6,6 +6,11 @@ from pathlib import Path
 
 from packaging.version import InvalidVersion, Version
 
+_PROJECT_FILES = {
+    "pyproject.toml": Path("pyproject.toml"),
+    "source/pyproject.toml": Path("source") / "pyproject.toml",
+}
+
 
 def candidate_version(stable_version: str, run_number: int) -> str:
     if run_number < 1:
@@ -74,14 +79,32 @@ def set_project_version(project_file: Path, version: str) -> None:
     index = matches[0]
     match = version_line.match(lines[index].rstrip("\r\n"))
     assert match is not None
-    newline = "\r\n" if lines[index].endswith("\r\n") else "\n" if lines[index].endswith("\n") else ""
+    newline = ""
+    if lines[index].endswith("\r\n"):
+        newline = "\r\n"
+    elif lines[index].endswith("\n"):
+        newline = "\n"
     lines[index] = f'{match.group("prefix")}"{normalized_version}"{match.group("suffix")}{newline}'
     project_file.write_text("".join(lines), encoding="utf-8")
 
 
+def _project_file_argument(value: str) -> Path:
+    try:
+        return _PROJECT_FILES[value]
+    except KeyError as error:
+        allowed = ", ".join(_PROJECT_FILES)
+        raise argparse.ArgumentTypeError(
+            f"project file must be one of: {allowed}"
+        ) from error
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--project-file", type=Path, default=Path("pyproject.toml"))
+    parser.add_argument(
+        "--project-file",
+        type=_project_file_argument,
+        default=Path("pyproject.toml"),
+    )
     parser.add_argument("--write-project-version", action="store_true")
     parser.add_argument(
         "--run-number",

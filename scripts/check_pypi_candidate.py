@@ -8,6 +8,8 @@ from urllib.request import urlopen
 
 from scripts.candidate_version import should_upload_candidate
 
+_DIST_DIRECTORY = Path("dist")
+
 
 def published_candidate_sha256(version: str, filename: str) -> str | None:
     url = f"https://pypi.org/pypi/mina-voice-assistant/{quote(version, safe='')}/json"
@@ -45,16 +47,24 @@ def candidate_upload_required(version: str, wheel: Path) -> bool:
     return should_upload_candidate(published_sha256, built_sha256)
 
 
+def _candidate_wheel() -> Path:
+    wheels = list(_DIST_DIRECTORY.glob("*.whl"))
+    if len(wheels) != 1:
+        raise ValueError("dist must contain exactly one candidate wheel")
+    return wheels[0]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--version", required=True)
-    parser.add_argument("--wheel", type=Path, required=True)
     parser.add_argument("--github-output", type=Path)
     arguments = parser.parse_args()
 
     try:
-        upload_required = candidate_upload_required(arguments.version, arguments.wheel)
-    except (HTTPError, OSError, ValueError) as error:
+        upload_required = candidate_upload_required(
+            arguments.version, _candidate_wheel()
+        )
+    except (OSError, ValueError) as error:
         parser.error(str(error))
 
     output = f"upload={'true' if upload_required else 'false'}"

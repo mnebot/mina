@@ -5,7 +5,7 @@ import sys
 import time
 from typing import Callable, Optional
 
-_CANDIDATE_VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+\.dev[0-9]+$")
+_CANDIDATE_VERSION = re.compile(r"^\d+\.\d+\.\d+\.dev\d+$")
 RETRY_INTERVAL_SECONDS = 15
 RETRY_WINDOW_SECONDS = 120
 

@@ -5,11 +5,25 @@ import subprocess
 
 from scripts.deployment_targets import DeploymentTarget, parse_inventory
 
-_CANDIDATE_VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+\.dev[0-9]+$")
+_CANDIDATE_VERSION = re.compile(
+    r"^(?P<major>\d{1,9})\.(?P<minor>\d{1,9})\."
+    r"(?P<micro>\d{1,9})\.dev(?P<development>\d{1,9})$"
+)
+_INVENTORY_FILE = Path("mina-targets.json")
+_DIAGNOSTICS_FILE = Path("mina-deployment-diagnostics.txt")
 
-def _run(command: list[str]) -> None:
+
+def _run(target: DeploymentTarget, version: str) -> None:
     subprocess.run(
-        command,
+        [
+            "tailscale",
+            "ssh",
+            target.ssh_destination,
+            "sudo",
+            "-n",
+            "/usr/local/sbin/mina-deploy-candidate",
+            version,
+        ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         check=True,
@@ -37,19 +51,14 @@ def _failure_detail(target: DeploymentTarget, error: Exception) -> str:
 
 
 def deploy_target(target: DeploymentTarget, version: str) -> None:
-    if _CANDIDATE_VERSION.fullmatch(version) is None:
+    match = _CANDIDATE_VERSION.fullmatch(version)
+    if match is None:
         raise ValueError("version must be a candidate prerelease")
-    _run(
-        [
-            "tailscale",
-            "ssh",
-            target.ssh_destination,
-            "sudo",
-            "-n",
-            "/usr/local/sbin/mina-deploy-candidate",
-            version,
-        ]
+    safe_version = (
+        f"{int(match.group('major'))}.{int(match.group('minor'))}."
+        f"{int(match.group('micro'))}.dev{int(match.group('development'))}"
     )
+    _run(target, safe_version)
 
 
 def deploy_inventory(
@@ -80,20 +89,18 @@ def deploy_inventory(
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--inventory", type=Path, required=True)
     parser.add_argument("--version", required=True)
-    parser.add_argument("--diagnostics-file", type=Path, required=True)
     arguments = parser.parse_args()
 
     try:
-        targets = parse_inventory(arguments.inventory.read_text(encoding="utf-8"))
+        targets = parse_inventory(_INVENTORY_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         parser.error(str(error))
 
     success = deploy_inventory(
         targets,
         arguments.version,
-        arguments.diagnostics_file,
+        _DIAGNOSTICS_FILE,
     )
     return 0 if success else 1
 

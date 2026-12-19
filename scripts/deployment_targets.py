@@ -12,6 +12,7 @@ _HOSTNAME = re.compile(
     r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
     r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.?$"
 )
+_INVENTORY_FILE = Path("mina-targets.json")
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,21 @@ def _valid_host(host: object) -> bool:
     return True
 
 
+def _parse_device(device: object) -> DeploymentTarget:
+    if not isinstance(device, dict) or set(device) != {"alias", "host", "user"}:
+        raise ValueError("each target must contain alias, host, and user")
+    alias = device["alias"]
+    host = device["host"]
+    user = device["user"]
+    if not isinstance(alias, str) or _ALIAS.fullmatch(alias) is None:
+        raise ValueError("target alias must be a lowercase safe identifier")
+    if not _valid_host(host):
+        raise ValueError("target host must be a hostname or IP address")
+    if user != "mina-deploy":
+        raise ValueError("target user must be mina-deploy")
+    return DeploymentTarget(alias=alias, host=host, user=user)
+
+
 def parse_inventory(raw: str) -> list[DeploymentTarget]:
     if not raw.strip():
         raise ValueError("target inventory is empty")
@@ -54,27 +70,10 @@ def parse_inventory(raw: str) -> list[DeploymentTarget]:
     if not isinstance(devices, list) or not devices:
         raise ValueError("devices must contain at least one target")
 
-    targets = []
-    aliases = set()
-    for device in devices:
-        if not isinstance(device, dict) or set(device) != {"alias", "host", "user"}:
-            raise ValueError("each target must contain alias, host, and user")
-        alias = device["alias"]
-        host = device["host"]
-        user = device["user"]
-        if not isinstance(alias, str) or _ALIAS.fullmatch(alias) is None:
-            raise ValueError("target alias must be a lowercase safe identifier")
-        if alias in aliases:
-            raise ValueError("target aliases must be unique")
-        if not _valid_host(host):
-            raise ValueError("target host must be a hostname or IP address")
-        if (
-            not isinstance(user, str)
-            or user != "mina-deploy"
-        ):
-            raise ValueError("target user must be mina-deploy")
-        aliases.add(alias)
-        targets.append(DeploymentTarget(alias=alias, host=host, user=user))
+    targets = [_parse_device(device) for device in devices]
+    aliases = [target.alias for target in targets]
+    if len(aliases) != len(set(aliases)):
+        raise ValueError("target aliases must be unique")
     return targets
 
 
@@ -88,15 +87,14 @@ def write_inventory(path: Path, targets: list[DeploymentTarget]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--output", type=Path, required=True)
-    arguments = parser.parse_args()
+    parser.parse_args()
 
     raw_inventory = os.environ.get("MINA_TARGETS_JSON")
     if raw_inventory is None:
         parser.error("MINA_TARGETS_JSON is required")
     try:
         targets = parse_inventory(raw_inventory)
-        write_inventory(arguments.output, targets)
+        write_inventory(_INVENTORY_FILE, targets)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 

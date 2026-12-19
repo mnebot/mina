@@ -239,14 +239,16 @@ def test_remove_stale_socket_rejects_active_socket(monkeypatch, tmp_path) -> Non
     assert probe.closed
 
 
-def test_service_main_runs_and_returns_success(monkeypatch) -> None:
-    monkeypatch.setattr(sys, "argv", ["mina-service", "--socket-path", "custom.sock"])
+def test_service_main_runs_with_default_socket(monkeypatch) -> None:
+    monkeypatch.setattr(sys, "argv", ["mina-service"])
     monkeypatch.setattr("mina.service.signal.signal", lambda *_args: None)
     calls = []
     monkeypatch.setattr("mina.service.serve", lambda *args, **kwargs: calls.append((args, kwargs)))
 
     assert service_main() == 0
-    assert calls[0][0][0] == Path("custom.sock")
+    assert len(calls) == 1
+    assert calls[0][0] == ()
+    assert isinstance(calls[0][1]["stop_event"], threading.Event)
 
 
 @pytest.mark.parametrize("error", [OSError("socket error"), RuntimeError("runtime error")])

@@ -14,22 +14,15 @@ from scripts.deployment_targets import DeploymentTarget
 
 def test_target_deployment_uses_tailscale_ssh_and_fixed_helper(monkeypatch) -> None:
     commands = []
-    monkeypatch.setattr("scripts.deploy_candidate._run", commands.append)
+    monkeypatch.setattr(
+        "scripts.deploy_candidate._run",
+        lambda target, version: commands.append((target, version)),
+    )
     target = DeploymentTarget("kitchen-pi", "mina-kitchen.tailnet.ts.net", "mina-deploy")
 
     deploy_target(target, "0.2.0.dev17")
 
-    assert commands == [
-        [
-            "tailscale",
-            "ssh",
-            "mina-deploy@mina-kitchen.tailnet.ts.net",
-            "sudo",
-            "-n",
-            "/usr/local/sbin/mina-deploy-candidate",
-            "0.2.0.dev17",
-        ]
-    ]
+    assert commands == [(target, "0.2.0.dev17")]
 
 
 def test_deployment_continues_after_device_failure_and_redacts_hosts(
@@ -129,11 +122,22 @@ def test_run_uses_checked_textual_subprocess(monkeypatch) -> None:
         lambda *args, **kwargs: calls.append((args, kwargs)),
     )
 
-    _run(["tailscale", "ssh"])
+    target = DeploymentTarget("kitchen-pi", "pi.ts.net", "mina-deploy")
+    _run(target, "0.2.0.dev1")
 
     assert calls == [
         (
-            (["tailscale", "ssh"],),
+            (
+                [
+                    "tailscale",
+                    "ssh",
+                    "mina-deploy@pi.ts.net",
+                    "sudo",
+                    "-n",
+                    "/usr/local/sbin/mina-deploy-candidate",
+                    "0.2.0.dev1",
+                ],
+            ),
             {
                 "stdout": subprocess.PIPE,
                 "stderr": subprocess.PIPE,
@@ -186,17 +190,14 @@ def test_deployment_records_os_error_and_returns_failure(monkeypatch, tmp_path) 
     assert diagnostics.read_text(encoding="utf-8").startswith("kitchen-pi: failed")
 
 
-def test_deploy_candidate_cli_reports_invalid_inventory(monkeypatch) -> None:
+def test_deploy_candidate_cli_reports_invalid_inventory(monkeypatch, tmp_path) -> None:
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
         "sys.argv",
         [
             "deploy_candidate",
-            "--inventory",
-            "missing.json",
             "--version",
             "0.2.0.dev1",
-            "--diagnostics-file",
-            "out",
         ],
     )
 
