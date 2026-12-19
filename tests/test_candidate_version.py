@@ -128,11 +128,12 @@ def test_write_project_version_requires_one_project_version(tmp_path, contents) 
 def test_candidate_version_cli_uses_project_and_run_number(
     monkeypatch, tmp_path, capsys
 ) -> None:
+    monkeypatch.chdir(tmp_path)
     project_file = tmp_path / "pyproject.toml"
     project_file.write_text('[project]\nversion = "0.2.0"\n', encoding="utf-8")
     monkeypatch.setattr(
         "sys.argv",
-        ["candidate_version", "--project-file", str(project_file), "--run-number", "9"],
+        ["candidate_version", "--run-number", "9"],
     )
 
     assert main() == 0
@@ -142,14 +143,13 @@ def test_candidate_version_cli_uses_project_and_run_number(
 def test_candidate_version_cli_writes_computed_project_version(
     monkeypatch, tmp_path, capsys
 ) -> None:
+    monkeypatch.chdir(tmp_path)
     project_file = tmp_path / "pyproject.toml"
     project_file.write_text('[project]\nversion = "0.2.0"\n', encoding="utf-8")
     monkeypatch.setattr(
         "sys.argv",
         [
             "candidate_version",
-            "--project-file",
-            str(project_file),
             "--run-number",
             "9",
             "--write-project-version",
@@ -164,6 +164,17 @@ def test_candidate_version_cli_writes_computed_project_version(
 def test_candidate_version_cli_requires_run_number(monkeypatch) -> None:
     monkeypatch.delenv("GITHUB_RUN_NUMBER", raising=False)
     monkeypatch.setattr("sys.argv", ["candidate_version"])
+
+    with pytest.raises(SystemExit) as raised:
+        main()
+    assert raised.value.code == 2
+
+
+def test_candidate_version_cli_rejects_unapproved_project_file(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "sys.argv",
+        ["candidate_version", "--project-file", "../pyproject.toml", "--run-number", "9"],
+    )
 
     with pytest.raises(SystemExit) as raised:
         main()

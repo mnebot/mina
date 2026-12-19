@@ -24,11 +24,10 @@ def send_text(text: str, socket_path: Path = DEFAULT_SOCKET_PATH) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(prog="mina")
     parser.add_argument("text", help="Text request to send to Mina")
-    parser.add_argument("--socket-path", type=Path, default=DEFAULT_SOCKET_PATH)
     arguments = parser.parse_args()
 
     try:
-        response = send_text(arguments.text, arguments.socket_path)
+        response = send_text(arguments.text)
     except (OSError, RuntimeError, ValueError) as error:
         print(f"mina: {error}", file=sys.stderr)
         return 1

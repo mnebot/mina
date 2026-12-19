@@ -117,7 +117,9 @@ jobs:
           python-version: "3.11"
 
       - name: Install release helpers
-        run: python -m pip install -r requirements-dev.txt
+        run: >-
+          python -m pip install --require-hashes --only-binary=:all:
+          -r requirements-dev.txt
 
       - name: Derive stable and candidate versions
         id: versions
@@ -182,11 +184,8 @@ jobs:
           RELEASE_VERSION: ${{ steps.versions.outputs.stable }}
         run: |
           set -euo pipefail
-          wheel="$(find dist -maxdepth 1 -name '*.whl' -print -quit)"
-          test -n "$wheel"
           python -m scripts.check_pypi_candidate \
             --version "$RELEASE_VERSION" \
-            --wheel "$wheel" \
             --github-output "$GITHUB_OUTPUT"
 
       - name: Publish stable release to PyPI

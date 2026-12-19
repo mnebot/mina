@@ -7,10 +7,11 @@ Type=simple
 User=mina
 Group=mina
 WorkingDirectory=/opt/mina/current
+Environment=MINA_OUTPUT_LOG_PATH=/var/log/mina/output/mina.log
 RuntimeDirectory=mina
 RuntimeDirectoryMode=0750
 UMask=0007
-ExecStart=/opt/mina/current/bin/mina-service --socket-path /run/mina/mina.sock
+ExecStart=/opt/mina/current/bin/mina-service
 Restart=on-failure
 RestartSec=2
 TimeoutStopSec=5

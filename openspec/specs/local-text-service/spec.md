@@ -35,9 +35,13 @@ Text requests to the resident service SHALL be available only through local inte
 - **WHEN** a CLI running on the same device connects to Mina
 - **THEN** the request is handled without exposing a network listener
 
-### Requirement: Logs omit submitted request contents
-The service SHALL NOT write submitted text or response contents to operational logs.
+### Requirement: Core responses are present in service logs
+The service SHALL write Core responses to standard output and to the configured response log. The deployed service SHALL capture its standard output in its operational log. Responses can contain submitted or recognized text.
 
-#### Scenario: A request is processed
-- **WHEN** the service logs request processing or an error
-- **THEN** its operational log contains no submitted text or response content
+#### Scenario: A response echoes submitted text
+- **WHEN** Core responds with text that includes the submitted request
+- **THEN** the response, including that text, appears in the response log and the deployed service's operational log
+
+#### Scenario: A voice transcript is echoed in a response
+- **WHEN** Core responds with text that includes a voice transcript
+- **THEN** the recognized text appears as part of the logged response, without a separate input or raw-audio record from Core output logging

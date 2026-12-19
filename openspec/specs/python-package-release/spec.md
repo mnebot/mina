@@ -70,7 +70,7 @@ An operator SHALL be able to dispatch a candidate from `master`; the workflow SH
 - **THEN** the promotion workflow rejects it
 
 ### Requirement: Stable promotion accepts only a validated master-push candidate
-The stable workflow SHALL require a manual release dispatch referencing a successful candidate built from a CI push to `master` and a successful deployment validation for that candidate.
+The stable workflow SHALL require a manual release dispatch referencing a successful candidate built from a CI push to `master` and a successful deployment validation for that candidate. The current CI triggers do not automatically produce new master-push candidates.
 
 #### Scenario: An eligible master-push candidate is promoted
 - **WHEN** an operator dispatches stable promotion with a successful master-push candidate that passed device validation
@@ -79,6 +79,10 @@ The stable workflow SHALL require a manual release dispatch referencing a succes
 #### Scenario: No eligible master-push candidate is available
 - **WHEN** stable promotion is requested without a successful master-push candidate and deployment record
 - **THEN** the workflow rejects the request and publishes no stable version
+
+#### Scenario: A new push reaches master
+- **WHEN** a new push reaches `master` under the current CI triggers
+- **THEN** that push does not automatically start CI or produce a new stable-eligible master-push candidate
 
 ### Requirement: Stable PyPI metadata links to its GitHub release in Catalan
 The stable distribution description SHALL be in Catalan and SHALL link to the GitHub Release associated with that stable version's tag.

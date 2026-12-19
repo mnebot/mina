@@ -1,3 +1,4 @@
+import io
 import json
 import logging
 import socket
@@ -12,10 +13,47 @@ from mina.protocol import MAX_MESSAGE_BYTES, decode_response, encode_request, pr
 from mina.service import _remove_stale_socket, main as service_main, serve
 
 
+@pytest.fixture(autouse=True)
+def isolate_response_log(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("MINA_OUTPUT_LOG_PATH", str(tmp_path / "mina.log"))
+
+
 def test_service_processes_text_through_core() -> None:
     response = process_request(encode_request("encén el llum"))
 
     assert decode_response(response) == "He rebut: encén el llum"
+
+
+def test_service_fans_core_response_out_to_stdout_and_log(tmp_path: Path) -> None:
+    stdout = io.StringIO()
+    log_path = tmp_path / "output" / "mina.log"
+
+    response = process_request(
+        encode_request("encén el llum"),
+        output_log_path=log_path,
+        stdout=stdout,
+    )
+
+    assert decode_response(response) == "He rebut: encén el llum"
+    assert stdout.getvalue() == "He rebut: encén el llum\n"
+    assert json.loads(log_path.read_text(encoding="utf-8"))["response"] == (
+        "He rebut: encén el llum"
+    )
+
+
+def test_service_returns_delivery_error_when_log_cannot_be_written(
+    tmp_path: Path,
+) -> None:
+    blocked_parent = tmp_path / "not-a-directory"
+    blocked_parent.write_text("file", encoding="utf-8")
+
+    response = process_request(
+        encode_request("request"),
+        output_log_path=blocked_parent / "mina.log",
+        stdout=io.StringIO(),
+    )
+
+    assert json.loads(response) == {"error": "Response delivery failed"}
 
 
 def test_service_rejects_malformed_requests_without_echoing_them() -> None:
@@ -201,14 +239,35 @@ def test_remove_stale_socket_rejects_active_socket(monkeypatch, tmp_path) -> Non
     assert probe.closed
 
 
-def test_service_main_runs_and_returns_success(monkeypatch) -> None:
-    monkeypatch.setattr(sys, "argv", ["mina-service", "--socket-path", "custom.sock"])
+def test_service_main_runs_with_default_socket(monkeypatch) -> None:
+    monkeypatch.setattr(sys, "argv", ["mina-service"])
     monkeypatch.setattr("mina.service.signal.signal", lambda *_args: None)
     calls = []
     monkeypatch.setattr("mina.service.serve", lambda *args, **kwargs: calls.append((args, kwargs)))
 
     assert service_main() == 0
-    assert calls[0][0][0] == Path("custom.sock")
+    assert len(calls) == 1
+    assert calls[0][0] == (Path("/run/mina/mina.sock"),)
+    assert isinstance(calls[0][1]["stop_event"], threading.Event)
+
+
+def test_service_main_accepts_configured_socket_path(monkeypatch, tmp_path) -> None:
+    socket_path = tmp_path / "mina.sock"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["mina-service", "--socket-path", str(socket_path)],
+    )
+    monkeypatch.setattr("mina.service.signal.signal", lambda *_args: None)
+    calls = []
+    monkeypatch.setattr(
+        "mina.service.serve",
+        lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
+
+    assert service_main() == 0
+    assert calls[0][0] == (socket_path,)
+    assert isinstance(calls[0][1]["stop_event"], threading.Event)
 
 
 @pytest.mark.parametrize("error", [OSError("socket error"), RuntimeError("runtime error")])
