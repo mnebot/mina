@@ -23,7 +23,7 @@ The candidate workflow SHALL use the protected PR inventory for same-repository 
 
 #### Scenario: A candidate is manually dispatched from another branch
 - **WHEN** an operator dispatches the candidate workflow from a ref other than `master`
-- **THEN** it fails without publishing or deploying a candidate
+- **THEN** the candidate job is skipped and no candidate is published or deployed
 
 #### Scenario: A pull request comes from a fork
 - **WHEN** a pull request from a fork passes CI

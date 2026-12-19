@@ -19,7 +19,7 @@
 
 ### Modified Capabilities
 
-None. The Core's text contracts remain unchanged; this adds an output-port adapter and runtime binding.
+- `local-text-service`: Clarify that response content, including echoed request text, is written to the service's operational log through its stdout.
 
 ## Impact
 

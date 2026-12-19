@@ -6,10 +6,10 @@
 
 ## 2. Local Catalan transcription and text delivery
 
-- [x] 2.1 Replace Wyoming STT with local `onnx-community/whisper-small` inference via ONNX Runtime CPU and Catalan decoding; test transcript output, forced `ca`, and model-loading/inference errors.
+- [x] 2.1 Use local faster-whisper Tiny with CPU int8 inference and Catalan decoding; test transcript output, forced `ca`, and inference errors.
 - [x] 2.2 Connect the local recognizer to the existing Unix-socket Mina text client; test the complete flow with fake audio/model adapters and verify no second Core, TTS, or playback is started.
 - [x] 2.3 Report ALSA, wake-word, local model, and Mina delivery failures through the operational error path; test that failures are not reported as successful delivery.
-- [ ] 2.4 On the target Raspberry Pi, measure peak memory and transcription latency for a representative utterance; verify it completes without out-of-memory failure and report the measurements.
+- [ ] 2.4 On the target Raspberry Pi, measure peak memory and end-to-end transcription latency for representative utterances with faster-whisper Tiny; verify completion without out-of-memory failure and report the measurements and recognition quality.
 
 ## 3. Bootstrap, documentation, and compatibility
 
