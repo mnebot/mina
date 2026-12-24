@@ -202,6 +202,129 @@ def test_audio_lost_while_detecting_wake_word_aborts_new_interaction():
     asyncio.run(run())
 
 
+def test_silence_after_wake_reports_an_audio_error():
+    async def run():
+        source = Source()
+        connection = Connection()
+        client = SatelliteVoiceClient(
+            source, PostWakeCapture(Wake(), Vad(), silence_seconds=1, max_seconds=1), Player()
+        )
+        task = asyncio.create_task(client.run(connection))
+        try:
+            source.frames.put(WAKE)
+            start = json.loads(await asyncio.wait_for(connection.sent.get(), 2))
+            for _ in range(13):
+                source.frames.put(SILENCE)
+            error = json.loads(await asyncio.wait_for(connection.sent.get(), 2))
+            assert error["type"] == "interaction.error"
+            assert error["interaction_id"] == start["interaction_id"]
+            assert error["code"] == "audio_error"
+            assert connection.sent.empty()
+        finally:
+            source.frames.put(SILENCE)
+            await connection.incoming.put(None)
+            await asyncio.wait_for(task, 2)
+
+    asyncio.run(run())
+
+
+def test_out_of_sequence_output_is_rejected_without_playback():
+    async def run():
+        source = Source()
+        player = Player()
+        connection = Connection()
+        client = SatelliteVoiceClient(
+            source, PostWakeCapture(Wake(), Vad(), silence_seconds=1, max_seconds=2), player
+        )
+        task = asyncio.create_task(client.run(connection))
+        source.frames.put(WAKE)
+        start = json.loads(await asyncio.wait_for(connection.sent.get(), 2))
+        identifier = start["interaction_id"]
+        source.frames.put(WAKE)
+        for _ in range(13):
+            source.frames.put(SILENCE)
+        while True:
+            message = await asyncio.wait_for(connection.sent.get(), 2)
+            if isinstance(message, str) and json.loads(message)["type"] == "input.end":
+                break
+        await connection.incoming.put(response(
+            "audio.output.start", identifier, sample_rate_hz=16000,
+            channels=1, encoding="pcm_s16le",
+        ))
+        await connection.incoming.put(response(
+            "audio.chunk", identifier, stream="output", sequence=1, byte_length=2,
+        ))
+        await connection.incoming.put(b"\1\0")
+        source.frames.put(SILENCE)
+        with pytest.raises(SatelliteVoiceError, match="out of sequence"):
+            await asyncio.wait_for(task, 2)
+        assert not any(event[0] == "audio" for event in player.events)
+
+    asyncio.run(run())
+
+
+def test_wake_during_output_start_keeps_new_interaction_capturing():
+    async def run():
+        class SlowPlayer(Player):
+            def __init__(self):
+                super().__init__()
+                self.starting = asyncio.Event()
+                self.resume = asyncio.Event()
+                self.stale_stopped = asyncio.Event()
+
+            async def start(self, identifier, rate, on_first_audio):
+                self.starting.set()
+                await self.resume.wait()
+                await super().start(identifier, rate, on_first_audio)
+
+            async def stop(self):
+                await super().stop()
+                if any(event[0] == "start" for event in self.events):
+                    self.stale_stopped.set()
+
+        source = Source()
+        player = SlowPlayer()
+        connection = Connection()
+        client = SatelliteVoiceClient(
+            source, PostWakeCapture(Wake(), Vad(), silence_seconds=1, max_seconds=2), player
+        )
+        task = asyncio.create_task(client.run(connection))
+        try:
+            source.frames.put(WAKE)
+            first = json.loads(await asyncio.wait_for(connection.sent.get(), 2))["interaction_id"]
+            source.frames.put(WAKE)
+            for _ in range(13):
+                source.frames.put(SILENCE)
+            while True:
+                message = await asyncio.wait_for(connection.sent.get(), 2)
+                if isinstance(message, str) and json.loads(message)["type"] == "input.end":
+                    break
+            await connection.incoming.put(response(
+                "audio.output.start", first, sample_rate_hz=16000,
+                channels=1, encoding="pcm_s16le",
+            ))
+            await asyncio.wait_for(player.starting.wait(), 2)
+            source.frames.put(WAKE)
+            cancel = json.loads(await asyncio.wait_for(connection.sent.get(), 2))
+            second = json.loads(await asyncio.wait_for(connection.sent.get(), 2))
+            assert cancel["type"] == "interaction.cancel" and cancel["interaction_id"] == first
+            assert second["type"] == "interaction.start"
+            player.resume.set()
+            await asyncio.wait_for(player.stale_stopped.wait(), 2)
+            source.frames.put(WAKE)
+            chunk = json.loads(await asyncio.wait_for(connection.sent.get(), 2))
+            assert chunk["type"] == "audio.chunk"
+            assert chunk["interaction_id"] == second["interaction_id"]
+            assert await asyncio.wait_for(connection.sent.get(), 2) == WAKE
+        finally:
+            player.resume.set()
+            source.frames.put(SILENCE)
+            await connection.incoming.put(None)
+            await asyncio.wait_for(task, 2)
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("value", [
     '{"version":1,"version":1,"type":"response.end","interaction_id":"550e8400-e29b-41d4-a716-446655440000"}',
     response("audio.output.start", "550e8400-e29b-41d4-a716-446655440000",

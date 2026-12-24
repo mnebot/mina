@@ -11,10 +11,11 @@ from uuid import UUID, uuid4
 from websockets.asyncio.client import ClientConnection
 from websockets.exceptions import ConnectionClosed
 
-from mina.voice_capture import PostWakeCapture
+from mina.voice_capture import CaptureEvent, PostWakeCapture
 
 
 _LOG = logging.getLogger(__name__)
+_INTERACTION_ERROR = "interaction.error"
 _ERROR_CODES = {
     "invalid_message", "audio_error", "stt_error", "model_error", "tts_error",
     "overloaded", "internal_error",
@@ -90,7 +91,7 @@ def _control(value: str) -> dict[str, object]:
             )
         elif kind == "response.end":
             valid = set(message) == header
-        elif kind == "interaction.error":
+        elif kind == _INTERACTION_ERROR:
             valid = set(message) == header | {"code"} and message["code"] in _ERROR_CODES
         else:
             valid = False
@@ -143,63 +144,121 @@ class SatelliteVoiceClient:
             if pcm is not None:
                 await connection.send(pcm)
 
+    async def _start_interaction(self, connection: ClientConnection, loss_count: int) -> None:
+        if len(self._known) >= 4096:
+            raise SatelliteVoiceError("Voice connection interaction limit reached")
+        previous = self._current
+        identifier = str(uuid4())
+        self._current = identifier
+        self._known.add(identifier)
+        self._stage = "capturing"
+        self._input_sequence = 0
+        self._output_sequence = 0
+        self._loss_count = loss_count
+        self._speech_ended_at = None
+        await self._player.stop()
+        if previous is not None:
+            await self._send(connection, "interaction.cancel", previous)
+        await self._send(connection, "interaction.start", identifier)
+
+    async def _abort_lost_audio(self, connection: ClientConnection) -> None:
+        if self._current is None:
+            raise SatelliteVoiceError("Voice capture is out of sequence")
+        await self._send(connection, _INTERACTION_ERROR, self._current, code="audio_error")
+        self._stage = "finished"
+        self._capture.reset()
+        _LOG.warning("Microphone audio was lost during an interaction")
+
+    async def _capture_event(
+        self, connection: ClientConnection, event: CaptureEvent, loss_count: int
+    ) -> bool:
+        if event.kind == "start":
+            await self._start_interaction(connection, loss_count)
+            return True
+        if self._stage == "finished":
+            self._capture.reset()
+            return False
+        if self._current is None or self._stage != "capturing":
+            raise SatelliteVoiceError("Voice capture is out of sequence")
+        if self._source.loss_count() != self._loss_count:
+            await self._abort_lost_audio(connection)
+            return False
+        if event.kind == "audio":
+            await self._send(
+                connection, "audio.chunk", self._current, event.pcm,
+                stream="input", sequence=self._input_sequence, byte_length=len(event.pcm),
+            )
+            self._input_sequence += 1
+        elif event.kind == "end":
+            self._speech_ended_at = time.monotonic()
+            self._stage = "waiting"
+            await self._send(connection, "input.end", self._current)
+        elif event.kind == "empty":
+            self._stage = "finished"
+            await self._send(connection, _INTERACTION_ERROR, self._current, code="audio_error")
+            _LOG.warning("No speech detected after wake word")
+        else:
+            raise SatelliteVoiceError("Invalid voice capture event")
+        return True
+
     async def _capture_audio(self, connection: ClientConnection) -> None:
         while True:
             frame = await _in_thread(self._source.capture)
             if self._stage == "capturing" and self._source.loss_count() != self._loss_count:
-                if self._current is None:
-                    raise SatelliteVoiceError("Voice capture is out of sequence")
-                await self._send(connection, "interaction.error", self._current, code="audio_error")
-                self._stage = "finished"
-                self._capture.reset()
-                _LOG.warning("Microphone audio was lost during an interaction")
+                await self._abort_lost_audio(connection)
                 continue
             loss_before_detection = self._source.loss_count()
             events = await _in_thread(lambda: self._capture.process(frame))
             for event in events:
-                if event.kind == "start":
-                    if len(self._known) >= 4096:
-                        raise SatelliteVoiceError("Voice connection interaction limit reached")
-                    previous = self._current
-                    identifier = str(uuid4())
-                    self._current = identifier
-                    self._known.add(identifier)
-                    self._stage = "capturing"
-                    self._input_sequence = 0
-                    self._output_sequence = 0
-                    self._loss_count = loss_before_detection
-                    self._speech_ended_at = None
-                    await self._player.stop()
-                    if previous is not None:
-                        await self._send(connection, "interaction.cancel", previous)
-                    await self._send(connection, "interaction.start", identifier)
-                elif self._stage == "finished":
-                    self._capture.reset()
+                if not await self._capture_event(connection, event, loss_before_detection):
                     break
-                elif self._current is None or self._stage != "capturing":
-                    raise SatelliteVoiceError("Voice capture is out of sequence")
-                elif self._source.loss_count() != self._loss_count:
-                    await self._send(connection, "interaction.error", self._current, code="audio_error")
-                    self._stage = "finished"
-                    self._capture.reset()
-                    _LOG.warning("Microphone audio was lost during an interaction")
-                    break
-                elif event.kind == "audio":
-                    await self._send(
-                        connection, "audio.chunk", self._current, event.pcm,
-                        stream="input", sequence=self._input_sequence, byte_length=len(event.pcm),
-                    )
-                    self._input_sequence += 1
-                elif event.kind == "end":
-                    self._speech_ended_at = time.monotonic()
-                    self._stage = "waiting"
-                    await self._send(connection, "input.end", self._current)
-                elif event.kind == "empty":
-                    self._stage = "finished"
-                    await self._send(connection, "interaction.error", self._current, code="audio_error")
-                    _LOG.warning("No speech detected after wake word")
-                else:
-                    raise SatelliteVoiceError("Invalid voice capture event")
+
+    async def _receive_chunk(
+        self, connection: ClientConnection, identifier: str, control: dict[str, object]
+    ) -> None:
+        pcm = await connection.recv()
+        if not isinstance(pcm, bytes) or len(pcm) != control["byte_length"]:
+            raise SatelliteVoiceError("Invalid voice audio frame")
+        if identifier != self._current:
+            return
+        if self._stage != "playing" or control["sequence"] != self._output_sequence:
+            raise SatelliteVoiceError("Voice audio arrived out of sequence")
+        self._output_sequence += 1
+        await self._player.put(identifier, pcm)
+
+    async def _start_playback(self, identifier: str, control: dict[str, object]) -> None:
+        if self._stage != "waiting":
+            raise SatelliteVoiceError("Voice output arrived out of sequence")
+        await self._player.start(
+            identifier,
+            int(control["sample_rate_hz"]),
+            lambda played_at, current=identifier: self._record_first_audio(current, played_at),
+        )
+        if identifier != self._current:
+            await self._player.stop()
+            return
+        self._stage = "playing"
+
+    async def _response_control(
+        self, connection: ClientConnection, identifier: str, control: dict[str, object]
+    ) -> None:
+        kind = control["type"]
+        if kind == "audio.chunk":
+            await self._receive_chunk(connection, identifier, control)
+        elif identifier != self._current:
+            return
+        elif kind == "audio.output.start":
+            await self._start_playback(identifier, control)
+        elif kind == "response.end":
+            if self._stage != "playing":
+                raise SatelliteVoiceError("Voice response ended out of sequence")
+            self._player.finish(identifier)
+            self._stage = "finished"
+        elif kind == _INTERACTION_ERROR:
+            await self._player.stop()
+            if identifier == self._current:
+                self._stage = "finished"
+                _LOG.warning("Central voice interaction failed: %s", control["code"])
 
     async def _receive_audio(self, connection: ClientConnection) -> None:
         async for message in connection:
@@ -209,41 +268,7 @@ class SatelliteVoiceClient:
             identifier = control["interaction_id"]
             if not isinstance(identifier, str) or identifier not in self._known:
                 raise SatelliteVoiceError("Unknown voice interaction")
-            kind = control["type"]
-            if kind == "audio.chunk":
-                pcm = await connection.recv()
-                if not isinstance(pcm, bytes) or len(pcm) != control["byte_length"]:
-                    raise SatelliteVoiceError("Invalid voice audio frame")
-                if identifier != self._current:
-                    continue
-                if self._stage != "playing" or control["sequence"] != self._output_sequence:
-                    raise SatelliteVoiceError("Voice audio arrived out of sequence")
-                self._output_sequence += 1
-                await self._player.put(identifier, pcm)
-            elif identifier != self._current:
-                continue
-            elif kind == "audio.output.start":
-                if self._stage != "waiting":
-                    raise SatelliteVoiceError("Voice output arrived out of sequence")
-                await self._player.start(
-                    identifier,
-                    int(control["sample_rate_hz"]),
-                    lambda played_at, current=identifier: self._record_first_audio(current, played_at),
-                )
-                if identifier != self._current:
-                    await self._player.stop()
-                    continue
-                self._stage = "playing"
-            elif kind == "response.end":
-                if self._stage != "playing":
-                    raise SatelliteVoiceError("Voice response ended out of sequence")
-                self._player.finish(identifier)
-                self._stage = "finished"
-            elif kind == "interaction.error":
-                await self._player.stop()
-                if identifier == self._current:
-                    self._stage = "finished"
-                    _LOG.warning("Central voice interaction failed: %s", control["code"])
+            await self._response_control(connection, identifier, control)
 
     async def run(self, connection: ClientConnection) -> None:
         self._capture.reset()
