@@ -1,214 +1,96 @@
 from pathlib import Path
-from typing import Optional
 
 import pytest
 
+from mina import voice_input
 from mina.audio import AudioDeviceError
-import mina.voice_input as voice_input_module
-from mina.voice import VoiceAdapterError
+from mina.secure_transport import SecureTransportError
+from mina.voice_client import SatelliteVoiceError
 
 
-def test_voice_input_requires_local_wake_word_model(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    monkeypatch.delenv("MINA_WAKE_WORD_MODEL_PATH", raising=False)
+ARGS = [
+    "--wake-word-model", "mina.onnx",
+    "--central-host", "central.tailnet",
+    "--central-port", "8765",
+    "--central-device-id", "central-id",
+]
 
+
+def test_voice_input_requires_model_and_authorized_central(monkeypatch, capsys):
+    for name in (
+        "MINA_WAKE_WORD_MODEL_PATH", "MINA_CENTRAL_HOST",
+        "MINA_CENTRAL_PORT", "MINA_CENTRAL_DEVICE_ID",
+    ):
+        monkeypatch.delenv(name, raising=False)
     with pytest.raises(SystemExit) as error:
-        voice_input_module.main([])
-
+        voice_input.main([])
     assert error.value.code == 2
     assert "MINA_WAKE_WORD_MODEL_PATH" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as error:
+        voice_input.main(["--wake-word-model", "mina.onnx"])
+    assert error.value.code == 2
+    assert "MINA_CENTRAL_HOST" in capsys.readouterr().err
 
 
-def test_voice_input_cli_uses_systemd_environment_and_stops_cleanly(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    calls: dict[str, object] = {}
+def test_voice_input_uses_secure_central_and_closes_capture(monkeypatch, tmp_path):
+    calls = {}
 
-    class FakeWakeWord:
-        def __init__(self, model_path: Path) -> None:
-            calls["model_path"] = model_path
-
-    class FakeSpeechRecognition:
-        def __init__(self, model_id: str, *, cache_dir: Optional[Path]) -> None:
-            calls["whisper"] = (model_id, cache_dir)
-
-    class FakeAudio:
-        def __init__(self, backend: object, *, device_name: str, vad: object) -> None:
+    class Audio:
+        def __init__(self, backend, *, device_name, vad):
             calls["audio"] = (backend, device_name, vad)
 
-    class FakeTextInput:
-        def __init__(self, socket_path: Path) -> None:
-            calls["socket_path"] = socket_path
-
-    class FakeRuntime:
-        def __init__(
-            self,
-            audio: FakeAudio,
-            wake_word: FakeWakeWord,
-            speech_recognition: FakeSpeechRecognition,
-            text_input: FakeTextInput,
-            *,
-            language: str,
-            silence_duration_seconds: int,
-        ) -> None:
-            calls["runtime"] = (
-                audio,
-                wake_word,
-                speech_recognition,
-                text_input,
-            )
-            calls["options"] = (language, silence_duration_seconds)
-
-        def process_once(self) -> bool:
-            raise KeyboardInterrupt
-
-        def close(self) -> None:
+        def close(self):
             calls["closed"] = True
 
-    monkeypatch.setattr(voice_input_module, "AlsaAudioDeviceBackend", lambda: "alsa")
-    monkeypatch.setattr(voice_input_module, "WebRtcVoiceActivityDetector", lambda: "vad")
-    monkeypatch.setattr(voice_input_module, "JabraAudioCapture", FakeAudio)
-    monkeypatch.setattr(voice_input_module, "OpenWakeWordDetector", FakeWakeWord)
-    monkeypatch.setattr(
-        voice_input_module,
-        "FasterWhisperSpeechRecognition",
-        FakeSpeechRecognition,
-    )
-    monkeypatch.setattr(voice_input_module, "MinaServiceTextInput", FakeTextInput)
-    monkeypatch.setattr(voice_input_module, "VoiceTranscriptionRuntime", FakeRuntime)
+    class Capture:
+        def __init__(self, wake, vad, *, silence_seconds):
+            calls["capture"] = (wake, vad, silence_seconds)
 
-    model_path = tmp_path / "mina.onnx"
-    whisper_cache = tmp_path / "whisper-cache"
-    socket_path = tmp_path / "mina.sock"
-    monkeypatch.setenv("MINA_AUDIO_DEVICE_NAME", "Jabra SPEAK 510")
-    monkeypatch.setenv("MINA_WAKE_WORD_MODEL_PATH", str(model_path))
-    monkeypatch.setenv("MINA_WHISPER_MODEL_ID", "Systran/faster-whisper-tiny")
-    monkeypatch.setenv("MINA_WHISPER_MODEL_CACHE", str(whisper_cache))
-    monkeypatch.setenv("MINA_SOCKET_PATH", str(socket_path))
+    class Client:
+        def __init__(self, audio, capture, player):
+            calls["client"] = (audio, capture, player)
 
-    result = voice_input_module.main([])
+        async def run(self, websocket):
+            raise SatelliteVoiceError("private message")
 
-    assert result == 0
-    assert calls["model_path"] == model_path
-    assert calls["whisper"] == (
-        "Systran/faster-whisper-tiny",
-        whisper_cache,
-    )
+    class Transport:
+        def __init__(self, host, port, device_id):
+            calls["transport"] = (host, port, device_id)
+
+        async def run(self, handler):
+            with pytest.raises(SecureTransportError) as error:
+                await handler("connection")
+            assert "private" not in str(error.value)
+
+    monkeypatch.setattr(voice_input, "OpenWakeWordDetector", lambda model: ("wake", model))
+    monkeypatch.setattr(voice_input, "WebRtcVoiceActivityDetector", lambda: "vad")
+    monkeypatch.setattr(voice_input, "AlsaAudioDeviceBackend", lambda: "alsa")
+    monkeypatch.setattr(voice_input, "JabraAudioCapture", Audio)
+    monkeypatch.setattr(voice_input, "JabraAudioPlayback", lambda **kwargs: "player")
+    monkeypatch.setattr(voice_input, "PostWakeCapture", Capture)
+    monkeypatch.setattr(voice_input, "SatelliteVoiceClient", Client)
+    monkeypatch.setattr(voice_input, "SecureVoiceTransport", Transport)
+    model = tmp_path / "mina.onnx"
+    monkeypatch.setenv("MINA_WAKE_WORD_MODEL_PATH", str(model))
+    monkeypatch.setenv("MINA_CENTRAL_HOST", "central.tailnet")
+    monkeypatch.setenv("MINA_CENTRAL_PORT", "8765")
+    monkeypatch.setenv("MINA_CENTRAL_DEVICE_ID", "central-id")
+    monkeypatch.setenv("MINA_SILENCE_SECONDS", "2")
+    assert voice_input.main([]) == 0
+    assert calls["transport"] == ("central.tailnet", 8765, "central-id")
     assert calls["audio"] == ("alsa", "Jabra SPEAK 510", "vad")
-    assert calls["options"] == ("ca", 3)
-    assert calls["socket_path"] == socket_path
-    assert calls["closed"] is True
+    assert calls["capture"] == (("wake", model), "vad", 2)
+    assert calls["closed"]
+    assert not hasattr(voice_input, "FasterWhisperSpeechRecognition")
+    assert not hasattr(voice_input, "MinaServiceTextInput")
 
 
-@pytest.mark.parametrize(
-    "failure",
-    [
-        AudioDeviceError("ALSA input failed"),
-        VoiceAdapterError("wake-word inference failed"),
-        VoiceAdapterError("local Whisper inference failed"),
-        VoiceAdapterError("Mina delivery failed"),
-    ],
-)
-def test_voice_input_logs_operational_failures(
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-    failure: Exception,
-) -> None:
-    def fake_component(*args: object, **kwargs: object) -> object:
-        del args, kwargs
-        return object()
+def test_voice_input_surfaces_audio_startup_failure(monkeypatch, caplog):
+    def fail(*args, **kwargs):
+        raise AudioDeviceError("ALSA device unavailable")
 
-    class FailingRuntime:
-        def __init__(self, *args: object, **kwargs: object) -> None:
-            del args, kwargs
-
-        def process_once(self) -> bool:
-            raise failure
-
-        def close(self) -> None:
-            pass
-
-    monkeypatch.setattr(voice_input_module, "AlsaAudioDeviceBackend", lambda: object())
-    monkeypatch.setattr(voice_input_module, "WebRtcVoiceActivityDetector", fake_component)
-    monkeypatch.setattr(
-        voice_input_module,
-        "JabraAudioCapture",
-        fake_component,
-    )
-    monkeypatch.setattr(
-        voice_input_module,
-        "OpenWakeWordDetector",
-        fake_component,
-    )
-    monkeypatch.setattr(voice_input_module, "MinaServiceTextInput", fake_component)
-    monkeypatch.setattr(voice_input_module, "VoiceTranscriptionRuntime", FailingRuntime)
-    monkeypatch.setattr(
-        voice_input_module,
-        "FasterWhisperSpeechRecognition",
-        fake_component,
-    )
-
-    result = voice_input_module.main(
-        [
-            "--wake-word-model",
-            "mina.onnx",
-        ]
-    )
-
-    assert result == 1
-    assert "Mina voice input failed" in caplog.text
-    assert str(failure) in caplog.text
-
-
-@pytest.mark.parametrize(
-    ("component", "failure"),
-    [
-        ("JabraAudioCapture", AudioDeviceError("ALSA device unavailable")),
-        ("OpenWakeWordDetector", VoiceAdapterError("wake-word model unavailable")),
-        (
-            "FasterWhisperSpeechRecognition",
-            VoiceAdapterError("local Whisper model unavailable"),
-        ),
-    ],
-)
-def test_voice_input_logs_startup_adapter_failures(
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-    component: str,
-    failure: Exception,
-) -> None:
-    def fake_component(*args: object, **kwargs: object) -> object:
-        del args, kwargs
-        return object()
-
-    def fail_to_start(*args: object, **kwargs: object) -> object:
-        del args, kwargs
-        raise failure
-
-    monkeypatch.setattr(voice_input_module, "AlsaAudioDeviceBackend", lambda: object())
-    monkeypatch.setattr(voice_input_module, "WebRtcVoiceActivityDetector", fake_component)
-    monkeypatch.setattr(
-        voice_input_module,
-        "JabraAudioCapture",
-        fake_component,
-    )
-    monkeypatch.setattr(
-        voice_input_module,
-        "OpenWakeWordDetector",
-        fake_component,
-    )
-    monkeypatch.setattr(
-        voice_input_module,
-        "FasterWhisperSpeechRecognition",
-        fake_component,
-    )
-    monkeypatch.setattr(voice_input_module, component, fail_to_start)
-
-    result = voice_input_module.main(["--wake-word-model", "mina.onnx"])
-
-    assert result == 1
-    assert "Unable to start Mina voice input" in caplog.text
-    assert str(failure) in caplog.text
+    monkeypatch.setattr(voice_input, "OpenWakeWordDetector", lambda path: object())
+    monkeypatch.setattr(voice_input, "WebRtcVoiceActivityDetector", lambda: object())
+    monkeypatch.setattr(voice_input, "JabraAudioPlayback", fail)
+    assert voice_input.main(ARGS) == 1
+    assert "ALSA device unavailable" in caplog.text

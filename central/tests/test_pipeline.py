@@ -1,0 +1,318 @@
+import asyncio
+import json
+import threading
+from types import SimpleNamespace
+
+import pytest
+
+from mina_central import history, ollama, pipeline, stt, tts
+from mina_central.session import VoiceSession
+
+
+FIRST = "550e8400-e29b-41d4-a716-446655440000"
+SECOND = "550e8400-e29b-41d4-a716-446655440001"
+
+
+class Account:
+    def protect(self, key):
+        return key
+
+    def unprotect(self, protected):
+        return protected
+
+
+def send_utterance(session, identifier=FIRST):
+    def control(kind, **fields):
+        return json.dumps({"version": 1, "type": kind, "interaction_id": identifier, **fields})
+
+    session.receive_text(control("interaction.start"))
+    session.receive_text(control("audio.chunk", stream="input", sequence=0, byte_length=2))
+    session.receive_binary(b"\0\0")
+    session.receive_text(control("input.end"))
+
+
+class Recognizer:
+    def transcribe(self, pcm):
+        assert pcm == b"\0\0"
+        return "Bon dia"
+
+
+class Synthesizer:
+    def synthesize(self, text):
+        yield tts.SpeechChunk(22050, text.encode("utf-16-le"))
+
+
+def test_pipeline_speaks_before_model_finishes_and_saves_shared_history(tmp_path):
+    async def run():
+        release = asyncio.Event()
+        observed = []
+        store = history.EncryptedHistory(tmp_path / "history", Account())
+        generation = store.snapshot().generation
+        store.append(generation, "Abans", "Resposta anterior")
+
+        class Model:
+            async def stream(self, messages):
+                observed.extend(messages)
+                yield "Hola. "
+                await release.wait()
+                yield "Com estàs?"
+
+        session = VoiceSession()
+        worker = asyncio.create_task(
+            pipeline.VoicePipeline(Recognizer(), Model(), Synthesizer(), store).run(session)
+        )
+        try:
+            send_utterance(session)
+            first = await asyncio.wait_for(session.next_output(), 2)
+            second = await asyncio.wait_for(session.next_output(), 2)
+            assert first.control["type"] == "audio.output.start"
+            assert second.pcm.decode("utf-16-le") == "Hola. "
+            assert not release.is_set()
+            release.set()
+            third = await asyncio.wait_for(session.next_output(), 2)
+            final = await asyncio.wait_for(session.next_output(), 2)
+            assert third.pcm.decode("utf-16-le") == "Com estàs?"
+            assert final.control["type"] == "response.end"
+            assert observed[-3:] == [
+                {"role": "user", "content": "Abans"},
+                {"role": "assistant", "content": "Resposta anterior"},
+                {"role": "user", "content": "Bon dia"},
+            ]
+            assert store.snapshot().turns[-1] == history.Turn("Bon dia", "Hola. Com estàs?")
+        finally:
+            session.close()
+            await asyncio.wait_for(worker, 2)
+
+    asyncio.run(run())
+
+
+def test_fragmented_audio_reaches_catalan_stt_only_after_input_end(monkeypatch, tmp_path):
+    async def run():
+        calls = []
+
+        class Whisper:
+            def __init__(self, path, **kwargs):
+                pass
+
+            def transcribe(self, samples, **kwargs):
+                calls.append((len(samples), kwargs))
+                return iter([SimpleNamespace(text=" bon dia ")]), None
+
+        class Model:
+            async def stream(self, messages):
+                assert messages[-1]["content"] == "bon dia"
+                yield "Hola."
+
+        model_dir = tmp_path / "whisper"
+        model_dir.mkdir()
+        for name in ("model.bin", "config.json", "tokenizer.json"):
+            (model_dir / name).touch()
+        monkeypatch.setattr(stt, "WhisperModel", Whisper)
+        recognition = stt.CatalanSpeechRecognition(model_dir)
+        store = history.EncryptedHistory(tmp_path / "history", Account())
+        session = VoiceSession()
+        worker = asyncio.create_task(
+            pipeline.VoicePipeline(recognition, Model(), Synthesizer(), store).run(session)
+        )
+        try:
+            def message(kind, **fields):
+                return json.dumps({"version": 1, "type": kind, "interaction_id": FIRST, **fields})
+
+            session.receive_text(message("interaction.start"))
+            for sequence in range(2):
+                session.receive_text(message(
+                    "audio.chunk", stream="input", sequence=sequence, byte_length=2
+                ))
+                session.receive_binary(b"\0\0")
+            await asyncio.sleep(0.02)
+            assert calls == []
+            session.receive_text(message("input.end"))
+            for _ in range(3):
+                await asyncio.wait_for(session.next_output(), 2)
+            assert calls[0][0] == 2 and calls[0][1]["language"] == "ca"
+        finally:
+            session.close()
+            await asyncio.wait_for(worker, 2)
+
+    asyncio.run(run())
+
+
+def test_erased_turns_are_not_used_for_a_later_interaction(tmp_path):
+    async def run():
+        class Model:
+            async def stream(self, messages):
+                assert messages == [
+                    {"role": "system", "content": "Respon sempre en català."},
+                    {"role": "user", "content": "Bon dia"},
+                ]
+                yield "Hola."
+
+        store = history.EncryptedHistory(tmp_path / "history", Account())
+        store.append(store.snapshot().generation, "esborrat", "contingut antic")
+        store.erase()
+        session = VoiceSession()
+        worker = asyncio.create_task(
+            pipeline.VoicePipeline(Recognizer(), Model(), Synthesizer(), store).run(session)
+        )
+        try:
+            send_utterance(session)
+            for _ in range(3):
+                await asyncio.wait_for(session.next_output(), 2)
+            assert store.snapshot().turns == (history.Turn("Bon dia", "Hola."),)
+        finally:
+            session.close()
+            await asyncio.wait_for(worker, 2)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("failure", "code"),
+    [("stt", "stt_error"), ("model", "model_error"), ("tts", "tts_error")],
+)
+def test_pipeline_reports_failure_without_saving_or_logging_content(tmp_path, failure, code, caplog):
+    async def run():
+        class RecognizerWithFailure:
+            def transcribe(self, pcm):
+                if failure == "stt":
+                    raise stt.SpeechRecognitionError("private")
+                return "pregunta privada"
+
+        class Model:
+            async def stream(self, messages):
+                if failure == "model":
+                    raise ollama.OllamaError("private")
+                yield "resposta privada."
+
+        class SynthesizerWithFailure:
+            def synthesize(self, text):
+                raise tts.SpeechSynthesisError("private")
+                yield
+
+        store = history.EncryptedHistory(tmp_path / "history", Account())
+        session = VoiceSession()
+        worker = asyncio.create_task(pipeline.VoicePipeline(
+            RecognizerWithFailure(), Model(), SynthesizerWithFailure(), store
+        ).run(session))
+        try:
+            send_utterance(session)
+            frame = await asyncio.wait_for(session.next_output(), 2)
+            assert frame.control["type"] == "interaction.error"
+            assert frame.control["code"] == code
+            assert store.snapshot().turns == ()
+            assert "privada" not in caplog.text
+        finally:
+            session.close()
+            await asyncio.wait_for(worker, 2)
+
+    asyncio.run(run())
+
+
+def test_cancelled_slow_recognition_cannot_emit_old_response(tmp_path):
+    async def run():
+        entered = threading.Event()
+        release = threading.Event()
+
+        class SlowRecognizer:
+            calls = 0
+
+            def transcribe(self, pcm):
+                self.calls += 1
+                if self.calls == 1:
+                    entered.set()
+                    assert release.wait(2)
+                    return "obsolete"
+                return "new"
+
+        class Model:
+            async def stream(self, messages):
+                assert messages[-1]["content"] == "new"
+                yield "Nova resposta."
+
+        store = history.EncryptedHistory(tmp_path / "history", Account())
+        session = VoiceSession()
+        worker = asyncio.create_task(
+            pipeline.VoicePipeline(SlowRecognizer(), Model(), Synthesizer(), store).run(session)
+        )
+        try:
+            send_utterance(session)
+            assert await asyncio.to_thread(entered.wait, 2)
+            session.receive_text(json.dumps({
+                "version": 1, "type": "interaction.cancel", "interaction_id": FIRST,
+            }))
+            send_utterance(session, SECOND)
+            release.set()
+            frames = [await asyncio.wait_for(session.next_output(), 2) for _ in range(3)]
+            assert all(frame.control["interaction_id"] == SECOND for frame in frames)
+            assert frames[-1].control["type"] == "response.end"
+            assert store.snapshot().turns == (history.Turn("new", "Nova resposta."),)
+        finally:
+            release.set()
+            session.close()
+            await asyncio.wait_for(worker, 2)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("stage", ["model", "tts"])
+def test_cancelled_generation_or_synthesis_cannot_leak_late_audio(tmp_path, stage):
+    async def run():
+        entered = threading.Event()
+        release = threading.Event()
+        model_cancelled = asyncio.Event()
+
+        class Model:
+            async def stream(self, messages):
+                if messages[-1]["content"] == "first" and stage == "model":
+                    try:
+                        entered.set()
+                        await asyncio.Event().wait()
+                    finally:
+                        model_cancelled.set()
+                yield "Resposta."
+
+        class RecognizerWithDifferentText:
+            calls = 0
+
+            def transcribe(self, pcm):
+                self.calls += 1
+                return "first" if self.calls == 1 else "second"
+
+        class SlowSynthesis:
+            calls = 0
+
+            def synthesize(self, text):
+                self.calls += 1
+                if self.calls == 1 and stage == "tts":
+                    entered.set()
+                    assert release.wait(2)
+                    yield tts.SpeechChunk(22050, b"\x01\x00")
+                else:
+                    yield tts.SpeechChunk(22050, b"\x02\x00")
+
+        store = history.EncryptedHistory(tmp_path / "history", Account())
+        session = VoiceSession()
+        worker = asyncio.create_task(pipeline.VoicePipeline(
+            RecognizerWithDifferentText(), Model(), SlowSynthesis(), store
+        ).run(session))
+        try:
+            send_utterance(session)
+            assert await asyncio.to_thread(entered.wait, 2)
+            session.receive_text(json.dumps({
+                "version": 1, "type": "interaction.cancel", "interaction_id": FIRST,
+            }))
+            send_utterance(session, SECOND)
+            if stage == "model":
+                await asyncio.wait_for(model_cancelled.wait(), 2)
+            release.set()
+            frames = [await asyncio.wait_for(session.next_output(), 2) for _ in range(3)]
+            assert all(frame.control["interaction_id"] == SECOND for frame in frames)
+            assert frames[1].pcm == b"\x02\x00"
+            assert frames[-1].control["type"] == "response.end"
+            assert store.snapshot().turns == (history.Turn("second", "Resposta."),)
+        finally:
+            release.set()
+            session.close()
+            await asyncio.wait_for(worker, 2)
+
+    asyncio.run(run())

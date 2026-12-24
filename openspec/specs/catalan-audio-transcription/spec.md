@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines a transcription-only path from real Jabra SPEAK 510 audio to Catalan text, gated by the wake phrase `mina`.
+Defines Catalan transcription of Jabra speech gated by `mina`, with satellite capture and processing by the central service.
 
 ## Requirements
 
