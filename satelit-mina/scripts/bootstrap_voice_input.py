@@ -40,7 +40,7 @@ from mina.voice_playback import JabraAudioPlayback
 
 async def check():
     player = JabraAudioPlayback(device_name=sys.argv[1])
-    await player.start("preflight", 16000)
+    await player.start("preflight", 48000)
     await player.stop()
     audio = JabraAudioCapture(
         AlsaAudioDeviceBackend(), device_name=sys.argv[1], vad=WebRtcVoiceActivityDetector()

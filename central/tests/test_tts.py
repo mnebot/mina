@@ -70,9 +70,9 @@ def test_synthesis_streams_bounded_pcm_without_logging_text(
     assert emitted == []
     chunks = [first, *stream]
     assert chunks and all(0 < len(chunk.pcm) <= 32000 for chunk in chunks)
-    assert all(chunk.sample_rate == 16000 for chunk in chunks)
+    assert all(chunk.sample_rate == 48000 for chunk in chunks)
     expected = soxr.resample(
-        numpy.frombuffer(b"\x01\0" * 16001 + b"\x02\0", dtype="<i2"), 22050, 16000
+        numpy.frombuffer(b"\x01\0" * 16001 + b"\x02\0", dtype="<i2"), 22050, 48000
     )
     numpy.testing.assert_allclose(
         numpy.frombuffer(b"".join(chunk.pcm for chunk in chunks), dtype="<i2"), expected,

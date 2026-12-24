@@ -70,6 +70,7 @@ class JabraAudioPlayback:
         if len(matches) != 1:
             raise AudioPlaybackError("Configured ALSA output device is missing or ambiguous")
         self._device = matches[0]
+        self._channels = min(2, int(devices[self._device]["max_output_channels"]))
         self._guard = Lock()
         self._operation = asyncio.Lock()
         self._current: str | None = None
@@ -81,7 +82,7 @@ class JabraAudioPlayback:
         self._loop: asyncio.AbstractEventLoop | None = None
 
     def _callback(self, output: _OutputBuffer, frames: int, time_info: object, status: object) -> None:
-        size = frames * 2
+        size = frames * 2 * self._channels
         data = bytearray()
         first_audio = None
         loop = None
@@ -120,7 +121,7 @@ class JabraAudioPlayback:
         stream = None
         try:
             stream = self._sounddevice.RawOutputStream(
-                device=self._device, samplerate=sample_rate, channels=1, dtype="int16",
+                device=self._device, samplerate=sample_rate, channels=self._channels, dtype="int16",
                 callback=self._callback,
             )
             stream.start()
@@ -195,6 +196,11 @@ class JabraAudioPlayback:
     async def put(self, interaction_id: str, pcm: bytes) -> None:
         if not pcm or len(pcm) > 32000 or len(pcm) % 2:
             raise AudioPlaybackError("Invalid output PCM")
+        if self._channels == 2:
+            stereo = bytearray(len(pcm) * 2)
+            stereo[0::4] = stereo[2::4] = pcm[0::2]
+            stereo[1::4] = stereo[3::4] = pcm[1::2]
+            pcm = bytes(stereo)
         while True:
             with self._guard:
                 if interaction_id != self._current:

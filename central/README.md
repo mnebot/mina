@@ -84,6 +84,16 @@ a un directori local i els dos fitxers de
 [la veu Ona medium](https://huggingface.co/rhasspy/piper-voices/tree/main/ca/ca_ES/upc_ona/medium)
 al mateix directori, conservant els noms originals.
 
+Alternativament, reviseu les llicències i executeu des d'aquest directori el
+script següent. Descarrega versions concretes dels dos models a `C:\models` i
+configura les variables per a la sessió actual de PowerShell. No comprova ni
+sobreescriu fitxers existents; verifiqueu-los abans de reutilitzar-los.
+
+```powershell
+.\download-models.ps1
+.\.venv\Scripts\mina-central-check.exe
+```
+
 En la sessió de PowerShell que executa la comprovació, indiqueu els camins reals:
 
 ```powershell

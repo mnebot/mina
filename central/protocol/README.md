@@ -20,8 +20,8 @@ contracte no substitueix la verificació dels dispositius ni les regles d'accés
 - L'entrada és PCM signat de 16 bits little-endian, mono, a 16000 Hz. La
   sortida és PCM signat de 16 bits little-endian i mono; la freqüència es
   comunica a `audio.output.start` i no s'assumeix que sigui 16000 Hz.
-  La implementació central actual converteix la veu Ona a 16000 Hz amb soxr;
-  la compatibilitat de sortida del Jabra encara s'ha de verificar físicament.
+  La implementació central actual converteix la veu Ona a 48000 Hz amb soxr.
+  El satèl·lit duplica les mostres mono per a dispositius de sortida estèreo.
 - Les seqüències comencen a 0 i creixen d'una unitat per cada fragment, de
   manera independent per a cada interacció i sentit. Un salt, una repetició, una
   longitud incorrecta o un binari inesperat és un error de protocol.

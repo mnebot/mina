@@ -74,7 +74,7 @@ class CatalanSpeechSynthesis:
         ):
             raise SpeechSynthesisError("Piper voice must be a Catalan espeak model")
         self._source_rate: int = audio["sample_rate"]
-        self.sample_rate = 16000
+        self.sample_rate = 48000
         for name in ("piper_tts.voice", "piper_tts.phoneme_ids"):
             logging.getLogger(name).addFilter(_REDACT_PIPER_LOG)
         try:

@@ -49,12 +49,16 @@ defecte). L'administrador pot consultar l'identificador estable del PC amb
 No utilitzis un hostname o una IP com a substitut de l'identificador estable.
 
 El bootstrap deshabilita primer el servei, instal·la les dependències i valida
-el model. Executant-se com a `mina`, comprova l'entrada i la sortida ALSA a
-16 kHz i obre una connexió Tailscale autenticada a la central; si falla qualsevol
+el model. Executant-se com a `mina`, comprova l'entrada ALSA a 16 kHz i la
+sortida a 48 kHz, i obre una connexió Tailscale autenticada a la central; si falla qualsevol
 comprovació, informa de l'error i deixa el servei deshabilitat. Si tot és
 correcte escriu `/etc/mina/voice-input.env` amb permisos `root:mina` i mode
 `0640`, i habilita la unitat. Els desplegaments posteriors reutilitzen aquesta
 configuració protegida; comprova-la abans de cada canvi d'endpoint o identitat.
+
+La central envia àudio mono a 48 kHz; el satèl·lit el duplica als dos canals
+quan el dispositiu admet estèreo. El Jabra provat reproduïa massa ràpid a
+16 kHz tot i anunciar compatibilitat. Actualitza central i satèl·lit conjuntament.
 
 La intervenció posterior a «mina» està limitada a 25 segons; si es perd àudio
 durant la captura, s'informa de l'error i es cancel·la en lloc d'enviar una

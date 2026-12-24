@@ -154,6 +154,8 @@ class _SoundDeviceInputStream:
 
     def close(self) -> None:
         self._stopping.set()
+        # Let the active PortAudio read finish before closing its stream.
+        self._reader.join(timeout=1)
         try:
             self._stream.close()
         except self._sounddevice.PortAudioError as error:

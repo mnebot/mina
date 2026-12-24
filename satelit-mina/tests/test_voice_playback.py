@@ -12,8 +12,9 @@ class PortAudioError(Exception):
 
 
 class Stream:
-    def __init__(self, callback, *, fail_start=False):
+    def __init__(self, callback, *, channels, fail_start=False):
         self.callback = callback
+        self.channels = channels
         self.fail_start = fail_start
         self.aborted = False
         self.closed = False
@@ -29,7 +30,7 @@ class Stream:
         self.closed = True
 
     def render(self, frames, time_info=None):
-        result = bytearray(frames * 2)
+        result = bytearray(frames * 2 * self.channels)
         self.callback(result, frames, time_info, False)
         return bytes(result)
 
@@ -37,8 +38,9 @@ class Stream:
 class SoundDevice:
     PortAudioError = PortAudioError
 
-    def __init__(self, *, output=True, fail_start=False):
+    def __init__(self, *, output=True, channels=2, fail_start=False):
         self.output = output
+        self.channels = channels
         self.fail_start = fail_start
         self.streams = []
         self.settings = []
@@ -48,13 +50,13 @@ class SoundDevice:
 
     def query_devices(self):
         return [
-            {"name": "Jabra SPEAK 510", "hostapi": 0, "max_output_channels": int(self.output)},
+            {"name": "Jabra SPEAK 510", "hostapi": 0, "max_output_channels": self.channels if self.output else 0},
             {"name": "Jabra SPEAK 510", "hostapi": 1, "max_output_channels": 1},
         ]
 
     def RawOutputStream(self, **kwargs):
         self.settings.append(kwargs)
-        stream = Stream(kwargs["callback"], fail_start=self.fail_start)
+        stream = Stream(kwargs["callback"], channels=kwargs["channels"], fail_start=self.fail_start)
         self.streams.append(stream)
         return stream
 
@@ -65,14 +67,28 @@ def test_output_preserves_order_and_uses_announced_rate():
         player = JabraAudioPlayback(sounddevice=device)
         await player.start("first", 22050)
         assert device.settings[0]["samplerate"] == 22050
+        assert device.settings[0]["channels"] == 2
         await player.put("first", b"\1\0\2\0")
         await player.put("first", b"\3\0")
         stream = device.streams[0]
-        assert stream.render(2) == b"\1\0\2\0"
-        assert stream.render(2) == b"\3\0\0\0"
+        assert stream.render(2) == b"\1\0\1\0\2\0\2\0"
+        assert stream.render(2) == b"\3\0\3\0\0\0\0\0"
         player.finish("first")
         await player.stop()
         assert stream.aborted and stream.closed
+
+    asyncio.run(run())
+
+
+def test_mono_output_preserves_samples():
+    async def run():
+        device = SoundDevice(channels=1)
+        player = JabraAudioPlayback(sounddevice=device)
+        await player.start("first", 48000)
+        await player.put("first", b"\x01\x80\xff\x7f")
+        assert device.settings[0]["channels"] == 1
+        assert device.streams[0].render(2) == b"\x01\x80\xff\x7f"
+        await player.stop()
 
     asyncio.run(run())
 
@@ -114,11 +130,11 @@ def test_interrupt_clears_queued_audio_and_unblocks_backpressure():
         assert not blocked.done()
         await player.stop()
         await asyncio.wait_for(blocked, 1)
-        assert stream.render(4) == b"\0" * 8
+        assert stream.render(4) == b"\0" * 16
         await player.start("second", 16000)
         await player.put("first", b"\7\0")
         await player.put("second", b"\6\0")
-        assert device.streams[1].render(1) == b"\6\0"
+        assert device.streams[1].render(1) == b"\6\0\6\0"
         await player.stop()
 
     asyncio.run(run())
