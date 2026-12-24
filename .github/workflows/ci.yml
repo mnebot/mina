@@ -12,6 +12,9 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: satelit-mina
     permissions:
       contents: read
       id-token: write
@@ -54,6 +57,7 @@ jobs:
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         with:
           args: >
+            -Dsonar.projectBaseDir=satelit-mina
             -Dsonar.organization=${{ steps.sonar-auth.outputs.organization }}
             -Dsonar.projectKey=${{ steps.sonar-auth.outputs.project-key }}
 

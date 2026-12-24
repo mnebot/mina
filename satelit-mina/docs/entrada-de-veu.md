@@ -6,11 +6,11 @@ L'entrada de veu de Mina captura el Jabra SPEAK 510 per ALSA, detecta localment 
 
 - Raspberry Pi amb ALSA, el grup `audio` i el paquet de sistema `libportaudio2`. El bootstrap instal·la PortAudio i les dependències Python.
 - Jabra SPEAK 510 connectat per USB. El nom del dispositiu és configurable; no se selecciona cap altre micròfon si no hi ha una coincidència única.
-- El servei `mina.service` desplegat i actiu, i la unitat `mina-voice-input.service` instal·lada per `scripts/install_systemd_service.sh`.
+- El servei `mina.service` desplegat i actiu, i la unitat `mina-voice-input.service` instal·lada per `satelit-mina/scripts/install_systemd_service.sh`.
 - Un fitxer ONNX compatible, entrenat per detectar exactament la paraula `mina`. Cal proporcionar aquest model; el bootstrap no l'entrena ni el substitueix per un altre.
 - Accés a Internet durant el bootstrap per descarregar el model Whisper i els recursos ONNX de preprocessament d'openWakeWord.
 
-Els desplegaments de candidat instal·len i habiliten també el servei de veu. L'instal·lador inicial copia `wakeword/mina.onnx` a `/usr/local/lib/mina-deploy/models/mina.onnx`; en cada desplegament, el bootstrap el copia a `/opt/mina/models/mina.onnx` i el valida abans d'habilitar el servei.
+Els desplegaments de candidat instal·len i habiliten també el servei de veu. L'instal·lador inicial copia `satelit-mina/wakeword/mina.onnx` a `/usr/local/lib/mina-deploy/models/mina.onnx`; en cada desplegament, el bootstrap el copia a `/opt/mina/models/mina.onnx` i el valida abans d'habilitar el servei.
 
 > **Limitació del maquinari:** la inferència anterior de `onnx-community/whisper-small` va ser aturada pel kernel per manca de memòria en una Raspberry Pi 3 Model B amb 1 GB de RAM. El nou backend `faster-whisper` amb `tiny` i int8 encara s'ha de validar físicament en aquesta Pi; no es garanteixen la memòria disponible, la latència ni la qualitat de transcripció.
 
@@ -20,7 +20,7 @@ El bootstrap instal·la faster-whisper, WebRTC VAD, PortAudio i les dependèncie
 
 En Python 3.13 ARM64, no instal·lis l'extra complet `mina-voice-assistant[voice]`: openWakeWord declara `tflite-runtime`, que no té una distribució compatible per a aquesta plataforma. Mina utilitza el backend ONNX; el bootstrap instal·la openWakeWord sense aquesta dependència no utilitzada i instal·la explícitament les seves dependències ONNX.
 
-El model de wake word és `wakeword/mina.onnx` al repositori. L'instal·lador el desa com a còpia root-owned a `/usr/local/lib/mina-deploy/models/mina.onnx`; el bootstrap el copia després a `/opt/mina/models/mina.onnx`, llegible pel compte `mina`. Si falta o no es pot carregar, el bootstrap retorna un error i no habilita el servei. Si es canvia el model al repositori, actualitza la còpia root-owned a cada Pi abans del desplegament següent.
+El model de wake word és `satelit-mina/wakeword/mina.onnx` al repositori. L'instal·lador el desa com a còpia root-owned a `/usr/local/lib/mina-deploy/models/mina.onnx`; el bootstrap el copia després a `/opt/mina/models/mina.onnx`, llegible pel compte `mina`. Si falta o no es pot carregar, el bootstrap retorna un error i no habilita el servei. Si es canvia el model al repositori, actualitza la còpia root-owned a cada Pi abans del desplegament següent.
 
 ## Configurar i habilitar el servei
 
@@ -31,7 +31,7 @@ sudo python3 /usr/local/lib/mina-deploy/scripts/bootstrap_voice_input.py \
   --wake-word-model /path/to/compatible-mina-model.onnx
 ```
 
-En actualitzar des del backend ONNX anterior, instal·la primer la nova còpia root-owned de `scripts/bootstrap_voice_input.py` a la Pi, tal com indica el [procés de publicació](./proces-de-publicacio.md). El següent desplegament descarregarà el model CTranslate2 i habilitarà el servei; supervisa'n la memòria perquè encara no s'ha validat a la Pi 3.
+En actualitzar des del backend ONNX anterior, instal·la primer la nova còpia root-owned de `satelit-mina/scripts/bootstrap_voice_input.py` a la Pi, tal com indica el [procés de publicació](./proces-de-publicacio.md). El següent desplegament descarregarà el model CTranslate2 i habilitarà el servei; supervisa'n la memòria perquè encara no s'ha validat a la Pi 3.
 
 El bootstrap deshabilita primer el servei de veu, comprova que Mina estigui desplegat i actiu, instal·la les dependències, descarrega i comprova els fitxers de Whisper, copia i valida el model de wake word, escriu la configuració i finalment executa `systemctl enable --now mina-voice-input.service`. Si falta qualsevol prerequisit o falla una descàrrega/validació, no continua ni habilita el servei; si `systemctl` no el pot deshabilitar, el bootstrap informa l'error i s'atura. Es pot tornar a executar després de corregir el problema.
 
