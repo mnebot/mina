@@ -225,10 +225,11 @@ def _existing_settings(path: Path) -> dict[str, str]:
             if len(parts) != 1 or "=" not in parts[0]:
                 raise ValueError("Invalid environment entry")
             key, value = parts[0].split("=", 1)
-            if key in _SETTINGS:
-                if key in result:
-                    raise ValueError("Duplicate environment entry")
-                result[key] = value
+            if key not in _SETTINGS:
+                continue
+            if key in result:
+                raise ValueError("Duplicate environment entry")
+            result[key] = value
     except (OSError, ValueError, UnicodeError):
         raise BootstrapError("Existing voice configuration is invalid") from None
     return result

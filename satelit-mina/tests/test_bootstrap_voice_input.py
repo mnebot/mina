@@ -144,6 +144,8 @@ def test_existing_protected_configuration_round_trips(setup, monkeypatch):
     root, model = setup
     configure(root, model, BootstrapRunner(), audio_device_name='Jabra "SPEAK" 510')
     environment = root / "etc/mina/voice-input.env"
+    with environment.open("a", encoding="utf-8") as file:
+        file.write('\n# Previous unrelated setting\nUNKNOWN="first"\nUNKNOWN="second"\n')
     original_stat = Path.stat
 
     def protected_stat(path, *args, **kwargs):
@@ -157,6 +159,11 @@ def test_existing_protected_configuration_round_trips(setup, monkeypatch):
     assert settings["MINA_AUDIO_DEVICE_NAME"] == 'Jabra "SPEAK" 510'
     assert settings["MINA_CENTRAL_HOST"] == "central.tailnet"
     assert settings["MINA_CENTRAL_DEVICE_ID"] == "central-stable-id"
+    assert "UNKNOWN" not in settings
+    with environment.open("a", encoding="utf-8") as file:
+        file.write('MINA_CENTRAL_HOST="another-central"\n')
+    with pytest.raises(BootstrapError, match="configuration is invalid"):
+        bootstrap_voice_input._existing_settings(environment)
 
 
 @pytest.mark.parametrize("uid,mode", [(1, 0o100640), (0, 0o100660), (0, 0o100644)])
