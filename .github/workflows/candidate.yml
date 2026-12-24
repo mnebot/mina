@@ -133,20 +133,35 @@ jobs:
       - name: Set reproducible build timestamp
         run: echo "SOURCE_DATE_EPOCH=$(git -C source show -s --format=%ct HEAD)" >> "$GITHUB_ENV"
 
-      - name: Create unique candidate version
-        id: candidate
+      - name: Locate candidate project
+        id: project
         run: |
           set -euo pipefail
-          version="$(python trusted/scripts/candidate_version.py \
-            --project-file source/pyproject.toml \
+          if [[ -f source/pyproject.toml && ! -f source/satelit-mina/pyproject.toml ]]; then
+            echo "directory=source" >> "$GITHUB_OUTPUT"
+          elif [[ ! -f source/pyproject.toml && -f source/satelit-mina/pyproject.toml ]]; then
+            echo "directory=source/satelit-mina" >> "$GITHUB_OUTPUT"
+          else
+            echo "Expected exactly one candidate project layout" >&2
+            exit 1
+          fi
+
+      - name: Create unique candidate version
+        id: candidate
+        working-directory: ${{ steps.project.outputs.directory }}
+        run: |
+          set -euo pipefail
+          version="$(python "$GITHUB_WORKSPACE/trusted/scripts/candidate_version.py" \
             --write-project-version)"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
       - name: Build candidate wheel
+        env:
+          PROJECT_DIRECTORY: ${{ steps.project.outputs.directory }}
         run: |
           set -euo pipefail
           mkdir -p dist
-          python -m pip wheel ./source --no-deps --wheel-dir dist
+          python -m pip wheel "./$PROJECT_DIRECTORY" --no-deps --wheel-dir dist
 
       - name: Verify candidate wheel identity
         env:
