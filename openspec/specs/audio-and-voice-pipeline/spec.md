@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines voice input and the optional spoken-output contracts around the existing text core. The deployed transcription service uses the Jabra SPEAK 510; audio and speech providers remain replaceable.
+Defines wake-gated Jabra voice capture and interruptible playback on a satellite, with Catalan speech processing on the central service while preserving the independent local text interface.
 
 ## Requirements
 

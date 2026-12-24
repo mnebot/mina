@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mina.invalid/protocol/voice-v1.schema.json",
+  "title": "Mina voice protocol v1 control message",
+  "$defs": {
+    "interactionId": {
+      "type": "string",
+      "minLength": 36,
+      "maxLength": 36,
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    }
+  },
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1, "type": "integer"},
+        "type": {"const": "interaction.start"},
+        "interaction_id": {"$ref": "#/$defs/interactionId"}
+      },
+      "required": ["version", "type", "interaction_id"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1, "type": "integer"},
+        "type": {"const": "audio.output.start"},
+        "interaction_id": {"$ref": "#/$defs/interactionId"},
+        "sample_rate_hz": {"type": "integer", "minimum": 8000, "maximum": 96000},
+        "channels": {"const": 1, "type": "integer"},
+        "encoding": {"const": "pcm_s16le"}
+      },
+      "required": [
+        "version", "type", "interaction_id", "sample_rate_hz", "channels",
+        "encoding"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1, "type": "integer"},
+        "type": {"const": "audio.chunk"},
+        "interaction_id": {"$ref": "#/$defs/interactionId"},
+        "stream": {"enum": ["input", "output"]},
+        "sequence": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+        "byte_length": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 32000,
+          "multipleOf": 2
+        }
+      },
+      "required": [
+        "version", "type", "interaction_id", "stream", "sequence", "byte_length"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1, "type": "integer"},
+        "type": {"enum": ["input.end", "interaction.cancel", "response.end"]},
+        "interaction_id": {"$ref": "#/$defs/interactionId"}
+      },
+      "required": ["version", "type", "interaction_id"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1, "type": "integer"},
+        "type": {"const": "interaction.error"},
+        "interaction_id": {"$ref": "#/$defs/interactionId"},
+        "code": {
+          "enum": [
+            "invalid_message",
+            "audio_error",
+            "stt_error",
+            "model_error",
+            "tts_error",
+            "overloaded",
+            "internal_error"
+          ]
+        }
+      },
+      "required": ["version", "type", "interaction_id", "code"],
+      "additionalProperties": false
+    }
+  ]
+}

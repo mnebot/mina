@@ -3,7 +3,7 @@ import logging
 import math
 from queue import Empty, Full, Queue
 import struct
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 from typing import Mapping, Protocol, Sequence
 
 
@@ -36,6 +36,9 @@ class AudioInputStream(Protocol):
 
     def capture_frames(self, frame_count: int) -> bytes:
         """Capture a requested number of frames from an open input device."""
+
+    def loss_count(self) -> int:
+        """Return the number of input blocks lost since this stream opened."""
 
     def close(self) -> None:
         """Close the input stream."""
@@ -108,6 +111,8 @@ class _SoundDeviceInputStream:
         self._pending_audio = bytearray()
         self._stopping = Event()
         self._reader_error: Exception | None = None
+        self._loss_lock = Lock()
+        self._lost_blocks = 0
         try:
             self._stream.start()
         except sounddevice.PortAudioError as error:
@@ -143,8 +148,14 @@ class _SoundDeviceInputStream:
         del self._pending_audio[:byte_count]
         return audio
 
+    def loss_count(self) -> int:
+        with self._loss_lock:
+            return self._lost_blocks
+
     def close(self) -> None:
         self._stopping.set()
+        # Let the active PortAudio read finish before closing its stream.
+        self._reader.join(timeout=1)
         try:
             self._stream.close()
         except self._sounddevice.PortAudioError as error:
@@ -166,6 +177,8 @@ class _SoundDeviceInputStream:
                 logger.warning(
                     "ALSA input stream overflowed; dropping stale audio when needed"
                 )
+            if overflowed:
+                self._record_loss()
             overflow_in_progress = overflowed
             if not audio:
                 continue
@@ -177,8 +190,14 @@ class _SoundDeviceInputStream:
 
     def _queue_latest(self, audio: bytes) -> None:
         if not self._try_queue(audio):
+            self._record_loss()
             self._discard_oldest()
-            self._try_queue(audio)
+            if not self._try_queue(audio):
+                self._record_loss()
+
+    def _record_loss(self) -> None:
+        with self._loss_lock:
+            self._lost_blocks += 1
 
     def _try_queue(self, audio: bytes) -> bool:
         try:
@@ -285,6 +304,9 @@ class JabraAudioCapture:
 
     def capture(self) -> bytes:
         return self._stream.capture()
+
+    def loss_count(self) -> int:
+        return self._stream.loss_count()
 
     def capture_utterance(
         self,

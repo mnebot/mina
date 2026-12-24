@@ -1,7 +1,7 @@
 [Unit]
-Description=Mina Jabra voice transcription input
-After=mina.service
-Requires=mina.service
+Description=Mina Jabra satellite voice service
+After=network-online.target tailscaled.service
+Wants=network-online.target
 
 [Service]
 Type=simple
@@ -20,7 +20,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/run/mina /var/log/mina /opt/mina/models
+ReadWritePaths=/var/log/mina
 
 [Install]
 WantedBy=multi-user.target

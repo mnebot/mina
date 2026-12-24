@@ -1,9 +1,15 @@
+from threading import Event, Thread
 from typing import Optional, Sequence
 
 import pytest
 
-from mina.audio import AudioDevice, AudioDeviceError, JabraAudioCapture
-from mina.audio import AlsaAudioDeviceBackend
+from mina.audio import (
+    AlsaAudioDeviceBackend,
+    AudioDevice,
+    AudioDeviceError,
+    JabraAudioCapture,
+    _SoundDeviceInputStream,
+)
 
 
 class FakeStream:
@@ -213,6 +219,63 @@ def test_alsa_backend_reports_close_failure() -> None:
 
     with pytest.raises(AudioDeviceError, match="Unable to close ALSA input stream"):
         capture.close()
+
+
+def test_input_close_waits_for_inflight_read() -> None:
+    class BlockingStream(FakeRawInputStream):
+        def __init__(self) -> None:
+            super().__init__()
+            self.reading = Event()
+            self.release = Event()
+            self.closed_event = Event()
+
+        def read(self, frames: int) -> tuple[bytes, bool]:
+            self.reading.set()
+            if not self.release.wait(timeout=3):
+                raise FakePortAudioError("read timed out")
+            return pcm_chunk(frames, 1000), False
+
+        def close(self) -> None:
+            self.closed_event.set()
+            super().close()
+
+    raw = BlockingStream()
+    stream = _SoundDeviceInputStream(raw, FakeSoundDevice())
+    assert raw.reading.wait(timeout=1)
+    thread = Thread(target=stream.close)
+    thread.start()
+    try:
+        assert not raw.closed_event.wait(timeout=0.1)
+    finally:
+        raw.release.set()
+        thread.join(timeout=2)
+    assert not thread.is_alive()
+    assert raw.closed
+
+
+def test_input_close_unblocks_a_stalled_read() -> None:
+    class StalledStream(FakeRawInputStream):
+        def __init__(self) -> None:
+            super().__init__()
+            self.reading = Event()
+            self.release = Event()
+
+        def read(self, frames: int) -> tuple[bytes, bool]:
+            self.reading.set()
+            if not self.release.wait(timeout=3):
+                raise FakePortAudioError("read timed out")
+            return pcm_chunk(frames, 1000), False
+
+        def close(self) -> None:
+            super().close()
+            self.release.set()
+
+    raw = StalledStream()
+    stream = _SoundDeviceInputStream(raw, FakeSoundDevice())
+    assert raw.reading.wait(timeout=1)
+    stream.close()
+    assert raw.closed
+    assert not stream._reader.is_alive()
 
 
 def test_jabra_audio_capture_opens_matching_input_device() -> None:
