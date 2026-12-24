@@ -119,13 +119,14 @@ jobs:
       - name: Install release helpers
         run: >-
           python -m pip install --require-hashes --only-binary=:all:
-          -r requirements-dev.txt
+          -r satelit-mina/requirements-dev.txt
 
       - name: Derive stable and candidate versions
         id: versions
         env:
           CANDIDATE_RUN_NUMBER: ${{ steps.candidate.outputs.run_number }}
           EXPECTED_CANDIDATE_VERSION: ${{ steps.device.outputs.candidate_version }}
+        working-directory: satelit-mina
         run: |
           set -euo pipefail
           stable_version="$(python -c 'from pathlib import Path; from scripts.candidate_version import project_version; print(project_version(Path("pyproject.toml")))')"
@@ -147,10 +148,10 @@ jobs:
             "Mina és el nucli lleuger d'un assistent de veu domèstic multilingüe." \
             "## Informació de la versió" \
             "Els canvis de la versió v${RELEASE_VERSION} es descriuen a la [release i al tag corresponents de GitHub](https://github.com/${GITHUB_REPOSITORY}/releases/tag/v${RELEASE_VERSION})." \
-            > pypi-description.md
+            > satelit-mina/pypi-description.md
 
       - name: Build stable wheel
-        run: python -m pip wheel . --no-deps --wheel-dir dist
+        run: python -m pip wheel ./satelit-mina --no-deps --wheel-dir dist
 
       - name: Verify stable wheel metadata
         env:
@@ -184,7 +185,8 @@ jobs:
           RELEASE_VERSION: ${{ steps.versions.outputs.stable }}
         run: |
           set -euo pipefail
-          python -m scripts.check_pypi_candidate \
+          PYTHONPATH="$GITHUB_WORKSPACE/satelit-mina" \
+            python -m scripts.check_pypi_candidate \
             --version "$RELEASE_VERSION" \
             --github-output "$GITHUB_OUTPUT"
 
@@ -290,7 +292,7 @@ jobs:
               `Analyzed source commit: [\`${commit}\`](https://github.com/${owner}/${repo}/commit/${commit})`,
               `[SonarCloud analysis](https://sonarcloud.io/project/overview?id=mnebot_mina)`,
               `[PyPI ${version}](https://pypi.org/project/mina-voice-assistant/${version}/)`,
-              `[Release and installation documentation](https://github.com/${owner}/${repo}/blob/${tag}/docs/proces-de-publicacio.md)`
+              `[Release and installation documentation](https://github.com/${owner}/${repo}/blob/${tag}/satelit-mina/docs/proces-de-publicacio.md)`
             ].join("\n");
             core.setOutput("body", body);
 

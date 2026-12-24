@@ -4,7 +4,7 @@ La distribució de PyPI es diu `mina-voice-assistant`; el nom d'import Python co
 
 ## Preparar el cicle de versió
 
-1. A la primera PR del pròxim cicle de publicació, actualitza `project.version` a `pyproject.toml` amb la versió estable que es vol publicar, per exemple `0.1.2`.
+1. A la primera PR del pròxim cicle de publicació, actualitza `project.version` a `satelit-mina/pyproject.toml` amb la versió estable que es vol publicar, per exemple `0.1.2`.
 2. No incrementis aquesta versió base per cada merge. Mantingues-la fins que la versió estable s'aprovi i es publiqui.
 3. La CI valida cada PR i n'analitza el codi amb SonarCloud. Després d'una PR de la mateixa repo validada, la pipeline publica un prerelease únic per provar-lo a les Pi de prova. Després del merge, la CI de `master` genera un altre prerelease únic i el desplega als dispositius configurats. També es poden executar manualment `CI` o `Candidate and deploy` des de `master`; el candidat manual construeix el commit vigent de `master` i el desplega a les Pi de `MINA_TARGETS_JSON`. Per exemple, `0.1.2.dev42` identifica el run 42 del workflow `Candidate and deploy`.
 
@@ -72,6 +72,8 @@ Desa aquestes dades com a secrets protegits del repositori GitHub; no les afegei
 ### Configuració inicial única a cada Pi
 
 Abans del primer desplegament, prepara cada Raspberry Pi manualment com a administrador. Mantén separat el compte d'accés/desplegament `mina-deploy` del compte de servei systemd `mina`; no donis sudo general, no habilitis SSH com a root i no afegeixis `mina-deploy` al grup `mina`.
+
+Els exemples que fan servir camins relatius s'executen des del directori `satelit-mina/` del checkout. Si ets a l'arrel del monorepo, executa `cd satelit-mina` abans d'aquests exemples.
 
 1. Crea el compte Linux `mina-deploy` sense privilegis administratius, activa Tailscale SSH al dispositiu amb `sudo tailscale set --ssh` i assigna a la Pi una etiqueta de destinació, per exemple `tag:mina-pi`, des de la consola Tailscale.
 2. Des del checkout del repositori a la Pi, executa una vegada com a administrador el bootstrap del servei existent:
@@ -161,4 +163,4 @@ Instal·lació d'una versió estable concreta:
 python -m pip install mina-voice-assistant==0.1.2
 ```
 
-Després de la promoció, la primera PR del cicle següent incrementa la versió base de `pyproject.toml` una vegada més.
+Després de la promoció, la primera PR del cicle següent incrementa la versió base de `satelit-mina/pyproject.toml` una vegada més.
