@@ -325,6 +325,65 @@ def test_wake_during_output_start_keeps_new_interaction_capturing():
     asyncio.run(run())
 
 
+def test_stale_error_cannot_finish_a_new_interaction(caplog):
+    async def run():
+        class SlowStopPlayer(Player):
+            def __init__(self):
+                super().__init__()
+                self.block_next_stop = False
+                self.stopping = asyncio.Event()
+                self.resume = asyncio.Event()
+
+            async def stop(self):
+                if self.block_next_stop:
+                    self.block_next_stop = False
+                    self.stopping.set()
+                    await self.resume.wait()
+                await super().stop()
+
+        source = Source()
+        player = SlowStopPlayer()
+        connection = Connection()
+        client = SatelliteVoiceClient(
+            source, PostWakeCapture(Wake(), Vad(), silence_seconds=1, max_seconds=2), player
+        )
+        task = asyncio.create_task(client.run(connection))
+        try:
+            source.frames.put(WAKE)
+            first = json.loads(await asyncio.wait_for(connection.sent.get(), 2))["interaction_id"]
+            player.block_next_stop = True
+            await connection.incoming.put(response("interaction.error", first, code="model_error"))
+            await asyncio.wait_for(player.stopping.wait(), 2)
+            source.frames.put(WAKE)
+            # Finish the current capture before another wake can be detected.
+            for _ in range(13):
+                source.frames.put(SILENCE)
+            while True:
+                message = await asyncio.wait_for(connection.sent.get(), 2)
+                if isinstance(message, str) and json.loads(message)["type"] == "input.end":
+                    break
+            source.frames.put(WAKE)
+            cancel = json.loads(await asyncio.wait_for(connection.sent.get(), 2))
+            second = json.loads(await asyncio.wait_for(connection.sent.get(), 2))
+            assert cancel["interaction_id"] == first
+            assert second["type"] == "interaction.start"
+            player.resume.set()
+            await asyncio.sleep(0)
+            source.frames.put(WAKE)
+            chunk = json.loads(await asyncio.wait_for(connection.sent.get(), 2))
+            assert chunk["type"] == "audio.chunk"
+            assert chunk["interaction_id"] == second["interaction_id"]
+            assert await asyncio.wait_for(connection.sent.get(), 2) == WAKE
+            assert "Central voice interaction failed: model_error" not in caplog.text
+        finally:
+            player.resume.set()
+            source.frames.put(SILENCE)
+            await connection.incoming.put(None)
+            await asyncio.wait_for(task, 2)
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("value", [
     '{"version":1,"version":1,"type":"response.end","interaction_id":"550e8400-e29b-41d4-a716-446655440000"}',
     response("audio.output.start", "550e8400-e29b-41d4-a716-446655440000",

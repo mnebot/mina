@@ -239,6 +239,12 @@ class SatelliteVoiceClient:
             return
         self._stage = "playing"
 
+    async def _handle_response_error(self, identifier: str, code: object) -> None:
+        await self._player.stop()
+        if identifier == self._current:
+            self._stage = "finished"
+            _LOG.warning("Central voice interaction failed: %s", code)
+
     async def _response_control(
         self, connection: ClientConnection, identifier: str, control: dict[str, object]
     ) -> None:
@@ -255,10 +261,7 @@ class SatelliteVoiceClient:
             self._player.finish(identifier)
             self._stage = "finished"
         elif kind == _INTERACTION_ERROR:
-            await self._player.stop()
-            if identifier == self._current:
-                self._stage = "finished"
-                _LOG.warning("Central voice interaction failed: %s", control["code"])
+            await self._handle_response_error(identifier, control["code"])
 
     async def _receive_audio(self, connection: ClientConnection) -> None:
         async for message in connection:
