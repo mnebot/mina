@@ -83,8 +83,12 @@ class VoicePipeline:
                 if chunk is None:
                     return started
                 if not started:
+                    _LOG.info(
+                        "Voice Piper first PCM interaction_id=%s duration=%.3f",
+                        identifier,
+                        time.monotonic() - began,
+                    )
                     await session.start_output(identifier, chunk.sample_rate)
-                    _LOG.info("Voice synthesis to first chunk: %.3f seconds", time.monotonic() - began)
                     started = True
                 await session.send_audio(identifier, chunk.pcm)
 
@@ -92,7 +96,11 @@ class VoicePipeline:
         began = time.monotonic()
         async with self._stt_lock:
             transcript = await _in_thread(partial(self._recognition.transcribe, utterance.pcm))
-        _LOG.info("Voice recognition: %.3f seconds", time.monotonic() - began)
+        _LOG.info(
+            "Voice recognition interaction_id=%s duration=%.3f",
+            utterance.interaction_id,
+            time.monotonic() - began,
+        )
         snapshot = await _in_thread(self._history.snapshot)
         available = _MAX_CONTEXT - len(_SYSTEM) - len(transcript)
         if available < 0:
@@ -107,9 +115,14 @@ class VoicePipeline:
         started = False
         model_began = time.monotonic()
         first_fragment = True
+        first_segment = True
         async for fragment in self._model.stream(messages):
             if first_fragment:
-                _LOG.info("Voice model to first fragment: %.3f seconds", time.monotonic() - model_began)
+                _LOG.info(
+                    "Voice model first fragment interaction_id=%s duration=%.3f",
+                    utterance.interaction_id,
+                    time.monotonic() - model_began,
+                )
                 first_fragment = False
             response += fragment
             if len(response) > _MAX_RESPONSE:
@@ -117,9 +130,23 @@ class VoicePipeline:
             pending += fragment
             while (segment := _ready_segment(pending)) is not None:
                 text, pending = segment
+                if first_segment:
+                    _LOG.info(
+                        "Voice first synthesizable segment interaction_id=%s duration=%.3f",
+                        utterance.interaction_id,
+                        time.monotonic() - model_began,
+                    )
+                    first_segment = False
                 started = await self._speak(session, utterance.interaction_id, text, started)
         while (segment := _ready_segment(pending, final=True)) is not None:
             text, pending = segment
+            if first_segment:
+                _LOG.info(
+                    "Voice first synthesizable segment interaction_id=%s duration=%.3f",
+                    utterance.interaction_id,
+                    time.monotonic() - model_began,
+                )
+                first_segment = False
             started = await self._speak(session, utterance.interaction_id, text, started)
         if not started or not response.strip():
             raise SpeechSynthesisError("Model returned no synthesizable speech")

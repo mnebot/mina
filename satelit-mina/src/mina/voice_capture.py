@@ -30,7 +30,7 @@ class PostWakeCapture:
         wake_word: WakeDetector,
         vad: ActivityDetector,
         *,
-        silence_seconds: int = 3,
+        silence_seconds: int = 1,
         max_seconds: int = 25,
     ) -> None:
         if not 1 <= silence_seconds <= max_seconds <= 25:

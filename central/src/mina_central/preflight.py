@@ -79,13 +79,16 @@ def _check_ollama(model: str) -> list[str]:
     return []
 
 
-def check_prerequisites(environ: dict[str, str]) -> list[str]:
+def check_prerequisites(
+    environ: dict[str, str], *, require_tailscale: bool = True
+) -> list[str]:
     errors = []
     if sys.platform != "win32":
         errors.append("The central service requires Windows")
     errors.extend(_check_imports())
     errors.extend(_check_model_files(environ))
-    errors.extend(_check_tailscale())
+    if require_tailscale:
+        errors.extend(_check_tailscale())
     model = environ.get("MINA_OLLAMA_MODEL", "catala").strip()
     if not model:
         errors.append("MINA_OLLAMA_MODEL must not be empty")

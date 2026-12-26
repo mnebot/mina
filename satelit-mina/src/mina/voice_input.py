@@ -8,6 +8,11 @@ from typing import Optional, Sequence
 from websockets.asyncio.client import ClientConnection
 
 from mina.audio import AlsaAudioDeviceBackend, AudioDeviceError, JabraAudioCapture, WebRtcVoiceActivityDetector
+from mina.lan_benchmark_transport import (
+    LanBenchmarkTransportError,
+    LanBenchmarkVoiceTransport,
+    validate_lan_benchmark_address,
+)
 from mina.secure_transport import SecureTransportError, SecureVoiceTransport
 from mina.voice import VoiceAdapterError
 from mina.voice_capture import PostWakeCapture, VoiceCaptureError
@@ -32,7 +37,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--central-port", type=int, default=os.environ.get("MINA_CENTRAL_PORT"))
     parser.add_argument("--central-device-id", default=os.environ.get("MINA_CENTRAL_DEVICE_ID"))
     parser.add_argument(
-        "--silence-seconds", type=int, default=os.environ.get("MINA_SILENCE_SECONDS", "3")
+        "--transport-mode", choices=("tailscale", "lan-benchmark"), default="tailscale",
+        help="Use authenticated Tailscale transport, or explicitly opt in to isolated LAN benchmarking",
+    )
+    parser.add_argument(
+        "--silence-seconds", type=int, default=os.environ.get("MINA_SILENCE_SECONDS", "1")
     )
     arguments = parser.parse_args(argv)
     if arguments.wake_word_model is None:
@@ -41,10 +50,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         parser.error("set --central-host or MINA_CENTRAL_HOST")
     if arguments.central_port is None or not 1 <= arguments.central_port <= 65535:
         parser.error("set --central-port or MINA_CENTRAL_PORT to a valid port")
-    if not arguments.central_device_id or arguments.central_device_id != arguments.central_device_id.strip():
+    lan_benchmark = arguments.transport_mode == "lan-benchmark"
+    if not lan_benchmark and (
+        not arguments.central_device_id
+        or arguments.central_device_id != arguments.central_device_id.strip()
+    ):
         parser.error("set --central-device-id or MINA_CENTRAL_DEVICE_ID")
+    if lan_benchmark:
+        try:
+            validate_lan_benchmark_address(arguments.central_host)
+        except ValueError as error:
+            parser.error(str(error))
     if not 1 <= arguments.silence_seconds <= 25:
         parser.error("silence duration must be between 1 and 25 seconds")
+    if lan_benchmark:
+        logger.warning(
+            "LAN benchmark mode is unencrypted and unauthenticated; use only on an isolated test network"
+        )
 
     try:
         wake_word = OpenWakeWordDetector(arguments.wake_word_model)
@@ -55,9 +77,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
         capture = PostWakeCapture(wake_word, vad, silence_seconds=arguments.silence_seconds)
         client = SatelliteVoiceClient(audio, capture, player)
-        transport = SecureVoiceTransport(
-            arguments.central_host, arguments.central_port, arguments.central_device_id
-        )
+        if lan_benchmark:
+            transport = LanBenchmarkVoiceTransport(arguments.central_host, arguments.central_port)
+        else:
+            transport = SecureVoiceTransport(
+                arguments.central_host, arguments.central_port, arguments.central_device_id
+            )
     except (AudioDeviceError, AudioPlaybackError, VoiceAdapterError, ValueError) as error:
         logger.error("Unable to start Mina voice input: %s", error)
         return 1
@@ -66,9 +91,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         try:
             await client.run(websocket)
         except SatelliteVoiceError:
+            if lan_benchmark:
+                raise LanBenchmarkTransportError("LAN benchmark voice connection failed") from None
             raise SecureTransportError("Central voice connection failed") from None
 
-    logger.info("Mina voice input is waiting for the authorized central")
+    if lan_benchmark:
+        logger.info("Mina voice input is waiting for the LAN benchmark central")
+    else:
+        logger.info("Mina voice input is waiting for the authorized central")
     exit_code = 0
     try:
         asyncio.run(transport.run(connected))

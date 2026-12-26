@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import threading
 from types import SimpleNamespace
 
@@ -135,6 +136,47 @@ def test_fragmented_audio_reaches_catalan_stt_only_after_input_end(monkeypatch, 
             await asyncio.wait_for(worker, 2)
 
     asyncio.run(run())
+
+
+def test_pipeline_logs_correlated_phase_durations_without_content(tmp_path, caplog):
+    async def run():
+        class PrivateRecognizer:
+            def transcribe(self, pcm):
+                assert pcm == b"\0\0"
+                return "frase secreta de prova"
+
+        class Model:
+            async def stream(self, messages):
+                assert messages[-1]["content"] == "frase secreta de prova"
+                yield "resposta privada de prova."
+
+        store = history.EncryptedHistory(tmp_path / "history", Account())
+        session = VoiceSession()
+        worker = asyncio.create_task(
+            pipeline.VoicePipeline(PrivateRecognizer(), Model(), Synthesizer(), store).run(session)
+        )
+        caplog.set_level(logging.INFO)
+        try:
+            send_utterance(session)
+            for _ in range(3):
+                await asyncio.wait_for(session.next_output(), 2)
+        finally:
+            session.close()
+            await asyncio.wait_for(worker, 2)
+
+    asyncio.run(run())
+
+    for phase in (
+        "Voice input receive",
+        "Voice recognition",
+        "Voice model first fragment",
+        "Voice first synthesizable segment",
+        "Voice Piper first PCM",
+    ):
+        assert f"{phase} interaction_id={FIRST} duration=" in caplog.text
+    assert "frase secreta de prova" not in caplog.text
+    assert "resposta privada de prova" not in caplog.text
+    assert r"\x00" not in caplog.text
 
 
 def test_erased_turns_are_not_used_for_a_later_interaction(tmp_path):

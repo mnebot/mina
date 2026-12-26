@@ -11,6 +11,7 @@ import shutil
 import socket
 import subprocess
 
+from mina.transport_logging import transport_logger as _transport_logger
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import WebSocketException
 
@@ -22,21 +23,6 @@ _NETWORKS = (
 )
 _RETRY_SECONDS = 2
 _MONITOR_SECONDS = 2
-
-
-# WebSocket DEBUG logs otherwise include frame payloads, including PCM audio.
-class _RedactTransportLog(logging.Filter):
-    def filter(self, record: logging.LogRecord) -> bool:
-        record.msg = "WebSocket transport diagnostic; details omitted"
-        record.args = ()
-        record.exc_info = None
-        record.exc_text = None
-        record.stack_info = None
-        return True
-
-
-_transport_logger = logging.getLogger("mina.voice_transport")
-_transport_logger.addFilter(_RedactTransportLog())
 
 
 class SecureTransportError(RuntimeError):

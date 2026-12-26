@@ -73,6 +73,7 @@ def test_bootstrap_verifies_authorized_tunnel_before_enabling(setup):
     assert 'MINA_CENTRAL_HOST="central.tailnet"' in text
     assert 'MINA_CENTRAL_PORT="8765"' in text
     assert 'MINA_CENTRAL_DEVICE_ID="central-stable-id"' in text
+    assert 'MINA_SILENCE_SECONDS="1"' in text
     assert "WHISPER" not in text and "SOCKET" not in text
     assert (root / "opt/mina/models/mina.onnx").read_bytes() == b"wake model"
     assert runner.commands[0] == ["systemctl", "disable", "--now", "mina-voice-input.service"]
@@ -138,6 +139,45 @@ def test_bootstrap_can_be_repeated_without_duplicate_configuration(setup):
     text = (root / "etc/mina/voice-input.env").read_text(encoding="utf-8")
     assert text.count("MINA_CENTRAL_HOST=") == 1
     assert sum(command[:3] == ["systemctl", "enable", "--now"] for command in runner.commands) == 2
+
+
+@pytest.mark.parametrize("silence_seconds", [1, 7, 25])
+def test_bootstrap_preserves_silence_duration_override(setup, silence_seconds):
+    root, model = setup
+    configure(root, model, BootstrapRunner(), silence_seconds=silence_seconds)
+    text = (root / "etc/mina/voice-input.env").read_text(encoding="utf-8")
+    assert f'MINA_SILENCE_SECONDS="{silence_seconds}"' in text
+
+
+@pytest.mark.parametrize(
+    "arguments,silence_env,expected",
+    [([], None, 1), ([], "5", 5), (["--silence-seconds", "7"], "5", 7)],
+)
+def test_bootstrap_cli_defaults_and_overrides(
+    monkeypatch, arguments, silence_env, expected
+):
+    environment = {
+        "MINA_WAKE_WORD_MODEL_SOURCE": "mina.onnx",
+        "MINA_CENTRAL_HOST": "central.tailnet",
+        "MINA_CENTRAL_PORT": "8765",
+        "MINA_CENTRAL_DEVICE_ID": "central-stable-id",
+    }
+    if silence_env is not None:
+        environment["MINA_SILENCE_SECONDS"] = silence_env
+    calls = {}
+    monkeypatch.setattr(
+        bootstrap_voice_input,
+        "os",
+        SimpleNamespace(name="posix", geteuid=lambda: 0, environ=environment),
+    )
+    monkeypatch.setattr(bootstrap_voice_input, "_disable_service", lambda *args: None)
+    monkeypatch.setattr(bootstrap_voice_input, "_existing_settings", lambda path: {})
+    monkeypatch.setattr(
+        bootstrap_voice_input, "bootstrap", lambda **kwargs: calls.update(kwargs)
+    )
+
+    assert bootstrap_voice_input.main(arguments) == 0
+    assert calls["silence_seconds"] == expected
 
 
 def test_existing_protected_configuration_round_trips(setup, monkeypatch):

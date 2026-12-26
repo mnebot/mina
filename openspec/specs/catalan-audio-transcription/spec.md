@@ -28,42 +28,39 @@ The system SHALL activate transcription only when the configured local wake-word
 - **WHEN** captured audio does not contain the wake phrase `mina`
 - **THEN** the system does not submit that audio to speech recognition or emit a transcript
 
-### Requirement: Speech recognition transcribes locally in Catalan
-The system SHALL transcribe the post-wake utterance locally as Catalan speech without requiring a Wyoming endpoint.
+### Requirement: Post-wake speech is streamed to central recognition
+The satellite SHALL stream post-wake utterance audio to the central service, which SHALL transcribe the completed utterance in Catalan.
 
 #### Scenario: An utterance follows the wake phrase
 - **WHEN** a user utterance is captured after `mina` is detected
-- **THEN** the local speech recognizer receives only the utterance audio, transcribes it in Catalan, and returns text without the wake phrase
+- **THEN** the satellite streams the utterance audio to the central service
+- **AND** the central recognizer transcribes the completed utterance with language `ca`
 
-#### Scenario: No Wyoming endpoint is configured
-- **WHEN** the local speech model is ready and no Wyoming endpoint is configured
-- **THEN** the system can still transcribe the utterance
-
-### Requirement: Transcription mode submits text to the Mina service
-The system SHALL submit the recognized Catalan transcript to the existing Mina text service through its configured Unix socket. The voice process SHALL NOT instantiate a separate Core or invoke speech synthesis or playback.
+### Requirement: Voice mode exchanges audio with the central service
+The deployed voice process SHALL use the authenticated central service for recognition and spoken responses instead of submitting voice transcripts to the local Mina text socket.
 
 #### Scenario: Catalan speech is recognized and the service is available
-- **WHEN** the local speech recognizer returns a transcript for a captured utterance
-- **THEN** the voice process sends it as a text request to the Mina service, which processes it through its existing Core
-- **AND** the voice process does not synthesize or play the Core response
+- **WHEN** the central recognizer returns a transcript for a captured utterance
+- **THEN** the central service processes the request and returns response audio for the satellite to play
+- **AND** the satellite does not submit the transcript to the local Mina text service
 
-#### Scenario: Mina service is unavailable
-- **WHEN** the voice process cannot connect to the configured Mina Unix socket
-- **THEN** it reports a service-delivery error and does not treat the transcript as successfully submitted
+#### Scenario: The central service is unavailable
+- **WHEN** the voice process cannot connect to the configured central endpoint
+- **THEN** it reports a service-delivery error and does not treat the interaction as successfully delivered
 
 ### Requirement: Bootstrap configures the optional voice-input service
-The bootstrap SHALL install and configure the voice-input service from environment-supplied settings and enable it only when its required model assets and configuration are ready.
+The bootstrap SHALL install and configure the satellite voice service and enable it only when its wake-word model, authorized Tailscale device, and central endpoint configuration are ready.
 
 #### Scenario: Voice configuration and models are ready
-- **WHEN** bootstrap has configured the Jabra input, cached the speech model, and installed a compatible `mina` wake-word model
-- **THEN** bootstrap enables the companion service to listen and submit recognized utterances to the Mina text service
+- **WHEN** bootstrap has configured the Jabra input, installed a compatible `mina` wake-word model, and verified the authorized Tailscale device and central endpoint
+- **THEN** bootstrap enables the companion service to listen and exchange voice audio with the central service
 
 #### Scenario: A required setting or model is missing
-- **WHEN** bootstrap cannot provide a required setting or model asset
-- **THEN** it reports the missing prerequisite and leaves the voice-input service disabled
+- **WHEN** bootstrap cannot provide a required setting, Tailscale authorization, or wake-word model asset
+- **THEN** it reports the missing prerequisite and leaves the voice service disabled
 
 ### Requirement: Transcription adapter failures are reported
-The system SHALL report ALSA, wake-word, local speech-recognition, or service-delivery failures through its operational error path.
+The system SHALL report ALSA, wake-word, secure transport, central speech-recognition, or service-delivery failures through its operational error path.
 
 #### Scenario: An adapter fails
 - **WHEN** an adapter fails while processing an utterance

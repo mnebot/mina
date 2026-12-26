@@ -108,6 +108,28 @@ no zero i només consulta `/api/tags` a Ollama local: no inicia inferència.
 La presència dels fitxers no demostra que els models funcionin ni que el
 dispositiu estigui autoritzat. Tailscale s'ha d'utilitzar també per Wi-Fi.
 
+## Mesures de latència
+
+El servei central registra durades INFO amb `interaction_id`, sense àudio,
+transcripcions, respostes ni secrets:
+
+- `Voice input receive`: des de l'inici de la interacció fins que arriba
+  `input.end`. Inclou el temps durant el qual la persona parla i no és una
+  mesura aïllada de la xarxa.
+- `Voice recognition`: temps de la fase STT, inclosa l'espera pel torn del
+  reconeixedor.
+- `Voice model first fragment`: temps des de l'inici de la petició a Ollama
+  fins al primer fragment de text.
+- `Voice first synthesizable segment`: temps des de l'inici de la petició a
+  Ollama fins que hi ha text suficient per començar a sintetitzar.
+- `Voice Piper first PCM`: temps fins al primer bloc PCM sintetitzat,
+  inclosa l'espera pel torn del sintetitzador.
+
+Els intervals utilitzen el rellotge monotònic del central. Els dos temps del
+model són acumulats des del mateix inici, no trams que s'hagin de sumar. La
+latència des del final de veu fins al primer àudio reproduït es mesura al
+satèl·lit i inclou el transport i la preparació de la sortida.
+
 ## Xarxa i arrencada
 
 Una persona administradora instal·la Tailscale al PC i a cada Pi, inicia sessió
@@ -147,6 +169,34 @@ el seu accés a la política Tailscale; el listener tancarà les sessions afecta
 en la comprovació periòdica. Per aturar el servei interactiu, premeu Ctrl+C.
 Les [instruccions de la Pi](../satelit-mina/docs/entrada-de-veu.md) expliquen
 el bootstrap i les proves físiques pendents.
+
+### Benchmark LAN (només xarxa de proves aïllada)
+
+Aquest mode és **sense xifrat i sense autenticació de dispositius**. Qualsevol
+equip amb accés a la xarxa pot observar l'àudio o injectar missatges; no hi
+enviïs converses sensibles. Utilitza una xarxa de proves dedicada, sense
+connexió a Internet ni dispositius aliens, i configura el tallafoc de Windows
+per permetre el port només des de la IP de la Pi. El bind a una IP concreta no
+demostra que la xarxa estigui aïllada.
+
+Atura primer el servei normal. Des d'una consola del compte del servei, inicia
+el central amb la IP privada configurada a la interfície de proves:
+
+```powershell
+.\.venv\Scripts\mina-central-voice.exe `
+  --mode lan-benchmark --address 192.168.50.1 --port 8765 `
+  --history C:\mina\history.enc
+```
+
+El mode exigeix una IP literal d'una xarxa privada (10/8, 172.16/12, 192.168/16
+o ULA IPv6); rebutja comodins, loopback, hostnames i adreces públiques o
+Tailscale. No requereix `--authorized-devices` ni consulta l'estat de
+Tailscale. La resta de prerequisits locals, inclosos els models i Ollama,
+continuen sent necessaris.
+
+Quan acabi la prova, prem Ctrl+C, elimina la regla temporal del tallafoc i
+reinicia explícitament el mode normal amb `--authorized-devices` i
+`--firewall-confirmed`. No hi ha canvi automàtic entre transports.
 
 Per executar les proves des d'aquest directori:
 

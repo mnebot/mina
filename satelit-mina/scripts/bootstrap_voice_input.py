@@ -139,7 +139,7 @@ def bootstrap(
     central_port: int | None = None,
     central_device_id: str | None = None,
     audio_device_name: str = "Jabra SPEAK 510",
-    silence_seconds: int = 3,
+    silence_seconds: int = 1,
     root: Path = Path("/"),
     runner: CommandRunner = subprocess.run,
 ) -> None:
@@ -254,10 +254,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return argument if argument is not None else os.environ.get(name, previous.get(name, default))
 
         port = setting(arguments.central_port, "MINA_CENTRAL_PORT")
-        silence = setting(arguments.silence_seconds, "MINA_SILENCE_SECONDS", "3")
+        silence = setting(arguments.silence_seconds, "MINA_SILENCE_SECONDS", "1")
         try:
             central_port = int(port) if port is not None else None
-            silence_seconds = int(silence) if silence is not None else 3
+            silence_seconds = int(silence) if silence is not None else 1
         except ValueError:
             raise BootstrapError("Port and silence duration must be integers") from None
         model = arguments.wake_word_model or os.environ.get("MINA_WAKE_WORD_MODEL_SOURCE")

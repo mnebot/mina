@@ -32,6 +32,17 @@ def test_tailscale_must_be_running(monkeypatch) -> None:
         assert preflight._check_tailscale() == expected
 
 
+def test_lan_benchmark_prerequisites_skip_tailscale_lookup(monkeypatch) -> None:
+    def unexpected_tailscale_check():
+        raise AssertionError("Unexpected Tailscale lookup")
+
+    monkeypatch.setattr(preflight, "_check_imports", lambda: [])
+    monkeypatch.setattr(preflight, "_check_model_files", lambda environ: [])
+    monkeypatch.setattr(preflight, "_check_tailscale", unexpected_tailscale_check)
+    monkeypatch.setattr(preflight, "_check_ollama", lambda model: [])
+    assert preflight.check_prerequisites({}, require_tailscale=False) == []
+
+
 def test_ollama_check_uses_only_loopback_and_does_not_infer(monkeypatch) -> None:
     requests = []
 

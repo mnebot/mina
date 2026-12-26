@@ -81,6 +81,9 @@ def response(kind, identifier, **fields):
 
 
 def test_post_wake_streams_and_new_wake_discards_late_audio(caplog):
+    input_pcm = b"PRIVATE_TRANSCRIPT_AND_SECRET_SENTINEL".ljust(len(WAKE), b"\0")
+    response_pcm = b"PRIVATE_RESPONSE_SENTINEL".ljust(32, b"\0")
+
     async def run():
         source = Source()
         player = Player()
@@ -97,10 +100,10 @@ def test_post_wake_streams_and_new_wake_discards_late_audio(caplog):
             start = json.loads(await asyncio.wait_for(connection.sent.get(), 2))
             first = start["interaction_id"]
             assert start["type"] == "interaction.start"
-            source.frames.put(WAKE)
+            source.frames.put(input_pcm)
             chunk = json.loads(await asyncio.wait_for(connection.sent.get(), 2))
             assert chunk["type"] == "audio.chunk"
-            assert await asyncio.wait_for(connection.sent.get(), 2) == WAKE
+            assert await asyncio.wait_for(connection.sent.get(), 2) == input_pcm
             for _ in range(13):
                 source.frames.put(SILENCE)
             while True:
@@ -112,17 +115,26 @@ def test_post_wake_streams_and_new_wake_discards_late_audio(caplog):
                 channels=1, encoding="pcm_s16le",
             ))
             await connection.incoming.put(response(
-                "audio.chunk", first, stream="output", sequence=0, byte_length=2,
+                "audio.chunk", first, stream="output", sequence=0,
+                byte_length=len(response_pcm),
             ))
-            await connection.incoming.put(b"\1\0")
+            await connection.incoming.put(response_pcm)
             for _ in range(100):
-                if ("audio", first, b"\1\0") in player.events:
+                if ("audio", first, response_pcm) in player.events:
                     break
                 await asyncio.sleep(0.01)
-            assert ("audio", first, b"\1\0") in player.events
+            assert ("audio", first, response_pcm) in player.events
             assert player.on_first_audio is not None
             player.on_first_audio(time.monotonic())
-            assert "Voice response latency to first output" in caplog.text
+            assert f"Voice wake detected interaction_id={first}" in caplog.text
+            assert f"Voice speech end interaction_id={first} wake_to_speech_end=" in caplog.text
+            assert (
+                f"Voice first audio interaction_id={first} "
+                "end_of_speech_to_first_audio="
+            ) in caplog.text
+            assert "wake_to_first_audio=" in caplog.text
+            assert "PRIVATE_TRANSCRIPT_AND_SECRET_SENTINEL" not in caplog.text
+            assert "PRIVATE_RESPONSE_SENTINEL" not in caplog.text
             source.frames.put(WAKE)
             cancel = json.loads(await asyncio.wait_for(connection.sent.get(), 2))
             second_start = json.loads(await asyncio.wait_for(connection.sent.get(), 2))

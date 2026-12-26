@@ -4,6 +4,8 @@ import asyncio
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 import json
+import logging
+import time
 from typing import Any, TypeVar
 
 from mina_central.codec import InvalidMessage, decode_control
@@ -12,6 +14,7 @@ from mina_central.codec import InvalidMessage, decode_control
 MAX_INPUT_BYTES = 25 * 16000 * 2
 OUTPUT_QUEUE_CAPACITY = 4
 MAX_INTERACTIONS_PER_SESSION = 4096
+_LOG = logging.getLogger(__name__)
 _T = TypeVar("_T")
 
 
@@ -46,6 +49,7 @@ class OutputFrame:
 @dataclass
 class _Interaction:
     identifier: str
+    started_at: float = field(default_factory=time.monotonic)
     cancelled: asyncio.Event = field(default_factory=asyncio.Event)
     audio: bytearray = field(default_factory=bytearray)
     input_sequence: int = 0
@@ -121,6 +125,11 @@ class VoiceSession:
         if kind == "input.end" and active.stage == "input":
             if not active.audio:
                 raise SessionFault("audio_error", identifier)
+            _LOG.info(
+                "Voice input receive interaction_id=%s duration=%.3f",
+                identifier,
+                time.monotonic() - active.started_at,
+            )
             utterance = Utterance(identifier, bytes(active.audio), active.cancelled)
             try:
                 self._utterances.put_nowait(utterance)
