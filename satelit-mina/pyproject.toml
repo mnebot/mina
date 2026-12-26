@@ -23,7 +23,7 @@ voice = [
     "openwakeword==0.6.0",
     "sounddevice==0.5.6",
     "webrtcvad-wheels==2.0.14.post1",
-    "websockets==15.0.1",
+    "websockets==17.4",
 ]
 test = ["pytest==9.2.0"]
 
