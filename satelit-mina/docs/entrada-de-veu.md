@@ -1,7 +1,7 @@
 # Veu amb Jabra i central
 
-La Pi detecta «mina» i el final de veu localment i envia PCM a la central
-Windows **només per Tailscale**, també si són a la mateixa Wi-Fi. La central
+La Pi detecta «mina» i el final de veu localment i, en el servei normal, envia
+PCM a la central Windows **només per Tailscale**, també si són a la mateixa Wi-Fi. La central
 transcriu en català, consulta Ollama local i retorna àudio Piper; la Pi el
 reprodueix al Jabra mentre continua detectant «mina». No hi ha fallback a
 Whisper local ni enviament de transcripcions al socket de text.
@@ -69,7 +69,7 @@ problema i intenta reconnectar sense utilitzar la xarxa directa.
 
 ## Benchmark LAN (només xarxa de proves aïllada)
 
-Aquest mode opt-in no xifra ni autentica la connexió. Qualsevol equip de la
+Aquest mode no xifra ni autentica la connexió. Qualsevol equip de la
 xarxa pot observar l'àudio o injectar missatges: no l'utilitzis amb dades
 sensibles ni en una Wi-Fi compartida. Abans d'iniciar-lo, utilitza una xarxa
 dedicada sense Internet ni altres dispositius, configura el tallafoc del PC
@@ -87,10 +87,18 @@ privada concreta del PC:
 
 ```sh
 sudo -u mina /opt/mina/current/bin/mina-voice-input \
-  --transport-mode lan-benchmark \
-  --wake-word-model /opt/mina/models/mina.onnx \
-  --central-host 192.168.50.1 --central-port 8765
+  --central-host 192.168.50.1
 ```
+
+Amb `--central-host` i sense identitat de central configurada, la comanda
+selecciona el mode LAN. El port per defecte és `8765` i el model és
+`/opt/mina/models/mina.onnx`; `--central-port` i `--wake-word-model`, o bé
+`MINA_CENTRAL_PORT` i `MINA_WAKE_WORD_MODEL_PATH`, permeten canviar-los.
+Una identitat `MINA_CENTRAL_DEVICE_ID` configurada selecciona Tailscale;
+per forçar un mode es pot indicar `--transport-mode tailscale` o
+`--transport-mode lan-benchmark`. Sense `--central-host` explícit, el mode
+per defecte continua sent Tailscale. El servei systemd selecciona Tailscale
+explícitament.
 
 El client rebutja hostnames, comodins, loopback i adreces fora de les xarxes
 privades/ULA; no consulta Tailscale ni usa credencials en aquest mode. Per

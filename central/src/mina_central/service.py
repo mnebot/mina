@@ -33,29 +33,33 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--mode", choices=("tailscale", "lan-benchmark"), default="tailscale",
         help="Use the authenticated Tailscale transport, or explicitly opt in to isolated LAN benchmarking",
     )
-    parser.add_argument("--address", required=True, help="Local Tailscale or test-network address")
-    parser.add_argument("--port", required=True, type=int)
-    parser.add_argument("--authorized-devices", type=Path)
-    parser.add_argument("--history", required=True, type=Path)
+    parser.add_argument("--address", help="Local Tailscale or test-network address")
+    parser.add_argument("--port", default=8765, type=int)
+    parser.add_argument(
+        "--authorized-devices", type=Path, default=Path(r"C:\mina\authorized-devices.json")
+    )
+    parser.add_argument("--history", type=Path, default=Path(r"C:\mina\history.enc"))
     parser.add_argument(
         "--firewall-confirmed", action="store_true",
-        help="Confirm the administrator has verified the required network restrictions",
+        help="Legacy confirmation; network restrictions are not checked automatically",
     )
     arguments = parser.parse_args(argv)
     lan_benchmark = arguments.mode == "lan-benchmark"
-    if not lan_benchmark and not arguments.firewall_confirmed:
-        parser.error("verify the Tailscale policy and Windows firewall before confirming network setup")
-    if not lan_benchmark and arguments.authorized_devices is None:
-        parser.error("--authorized-devices is required in Tailscale mode")
     if not 1 <= arguments.port <= 65535:
         parser.error("port must be between 1 and 65535")
     if lan_benchmark:
+        if arguments.address is None:
+            parser.error("--address is required in LAN benchmark mode")
         try:
             validate_lan_benchmark_address(arguments.address)
         except ValueError as error:
             parser.error(str(error))
         _LOG.warning(
             "LAN benchmark mode is unencrypted and unauthenticated; use only on an isolated test network"
+        )
+    else:
+        _LOG.warning(
+            "Windows firewall and Tailscale policy are not checked; verify network restrictions before use"
         )
     errors = preflight.check_prerequisites(
         dict(os.environ), require_tailscale=not lan_benchmark
@@ -65,6 +69,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             _LOG.error("%s", error)
         return 1
     try:
+        if not lan_benchmark and arguments.address is None:
+            arguments.address = tailscale.local_ipv4_address()
         history = EncryptedHistory(arguments.history)
         history.snapshot()
         recognition = CatalanSpeechRecognition(Path(os.environ["MINA_STT_MODEL_DIR"]))
@@ -83,9 +89,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         asyncio.run(run_listener())
     except KeyboardInterrupt:
         _LOG.info("Central voice service stopped")
+    except tailscale.TailscaleError as error:
+        _LOG.error("Central voice service failed: %s", error)
+        return 1
     except (
         AuthorizationConfigError, HistoryError, SpeechRecognitionError, SpeechSynthesisError,
-        tailscale.TailscaleError, OSError, ValueError,
+        OSError, ValueError,
     ) as error:
         _LOG.error("Central voice service failed (%s)", type(error).__name__)
         return 1

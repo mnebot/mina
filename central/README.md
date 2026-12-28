@@ -155,16 +155,20 @@ actualitzacions i possibles renovacions d'autenticació de Tailscale.
    compte Windows que protegirà l'historial, inicieu:
 
    ```powershell
-   .\.venv\Scripts\mina-central-voice.exe `
-     --address IP_TAILSCALE_DEL_PC --port 8765 `
-     --authorized-devices C:\mina\authorized-devices.json `
-     --history C:\mina\history.enc --firewall-confirmed
+   .\.venv\Scripts\mina-central-voice.exe
    ```
 
-`--firewall-confirmed` és **una declaració de l'administrador**: el programa
-no configura ni verifica el tallafoc o la política Tailscale. La comprovació de
-models i el listener no substitueixen les proves de xarxa reals. Per revocar un
-satèl·lit retireu-ne l'ID del JSON amb una substitució atòmica i revoqueu també
+La central detecta la seva IPv4 de Tailscale i utilitza el port `8765`,
+`C:\mina\authorized-devices.json` i `C:\mina\history.enc`. Es poden substituir
+amb `--address`, `--port`, `--authorized-devices` i `--history`. Si no pot
+determinar una única IPv4 activa de Tailscale, la central no arrenca.
+
+El programa **no configura ni verifica** el tallafoc o la política Tailscale:
+un avís ho recorda a cada arrencada. `--firewall-confirmed` continua acceptant-se
+per compatibilitat, però no és necessari i no verifica la configuració.
+La comprovació de models i el listener no substitueixen les proves de xarxa
+reals. Per revocar un satèl·lit retireu-ne l'ID del JSON amb una substitució
+atòmica i revoqueu també
 el seu accés a la política Tailscale; el listener tancarà les sessions afectades
 en la comprovació periòdica. Per aturar el servei interactiu, premeu Ctrl+C.
 Les [instruccions de la Pi](../satelit-mina/docs/entrada-de-veu.md) expliquen
@@ -195,8 +199,7 @@ Tailscale. La resta de prerequisits locals, inclosos els models i Ollama,
 continuen sent necessaris.
 
 Quan acabi la prova, prem Ctrl+C, elimina la regla temporal del tallafoc i
-reinicia explícitament el mode normal amb `--authorized-devices` i
-`--firewall-confirmed`. No hi ha canvi automàtic entre transports.
+reinicia explícitament el mode normal. No hi ha canvi automàtic entre transports.
 
 Per executar les proves des d'aquest directori:
 

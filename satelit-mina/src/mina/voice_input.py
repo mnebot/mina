@@ -31,19 +31,28 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "--audio-device", default=os.environ.get("MINA_AUDIO_DEVICE_NAME", "Jabra SPEAK 510")
     )
     parser.add_argument(
-        "--wake-word-model", type=Path, default=os.environ.get("MINA_WAKE_WORD_MODEL_PATH")
+        "--wake-word-model", type=Path,
+        default=os.environ.get("MINA_WAKE_WORD_MODEL_PATH", "/opt/mina/models/mina.onnx"),
     )
-    parser.add_argument("--central-host", default=os.environ.get("MINA_CENTRAL_HOST"))
-    parser.add_argument("--central-port", type=int, default=os.environ.get("MINA_CENTRAL_PORT"))
+    parser.add_argument("--central-host")
+    parser.add_argument("--central-port", type=int, default=os.environ.get("MINA_CENTRAL_PORT", "8765"))
     parser.add_argument("--central-device-id", default=os.environ.get("MINA_CENTRAL_DEVICE_ID"))
     parser.add_argument(
-        "--transport-mode", choices=("tailscale", "lan-benchmark"), default="tailscale",
-        help="Use authenticated Tailscale transport, or explicitly opt in to isolated LAN benchmarking",
+        "--transport-mode", choices=("tailscale", "lan-benchmark"),
+        help="Use authenticated Tailscale transport or isolated LAN benchmarking",
     )
     parser.add_argument(
         "--silence-seconds", type=int, default=os.environ.get("MINA_SILENCE_SECONDS", "1")
     )
     arguments = parser.parse_args(argv)
+    if arguments.transport_mode is None:
+        arguments.transport_mode = (
+            "lan-benchmark"
+            if arguments.central_host is not None and arguments.central_device_id is None
+            else "tailscale"
+        )
+    if arguments.central_host is None:
+        arguments.central_host = os.environ.get("MINA_CENTRAL_HOST")
     if arguments.wake_word_model is None:
         parser.error("set --wake-word-model or MINA_WAKE_WORD_MODEL_PATH")
     if not arguments.central_host or arguments.central_host != arguments.central_host.strip():

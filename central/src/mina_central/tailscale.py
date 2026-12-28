@@ -55,6 +55,24 @@ def backend_running() -> bool:
     return _query("status", "--json").get("BackendState") == "Running"
 
 
+def local_ipv4_address() -> str:
+    status = _query("status", "--json")
+    own = status.get("Self")
+    if (
+        status.get("BackendState") != "Running"
+        or not isinstance(own, dict)
+        or not isinstance(own.get("TailscaleIPs"), list)
+    ):
+        raise TailscaleError("No active local Tailscale address is available")
+    addresses = own["TailscaleIPs"]
+    if any(not isinstance(value, str) for value in addresses):
+        raise TailscaleError("Tailscale returned invalid local addresses")
+    ipv4_addresses = [address for address in map(_address, addresses) if address.version == 4]
+    if len(ipv4_addresses) != 1:
+        raise TailscaleError("Expected exactly one local Tailscale IPv4 address")
+    return str(ipv4_addresses[0])
+
+
 def local_address(configured_address: str) -> str:
     requested = _address(configured_address)
     status = _query("status", "--json")

@@ -1,22 +1,15 @@
+from pathlib import Path
+
 import pytest
 
-from mina_central import service
+from mina_central import service, tailscale
 
 
-ARGS = [
-    "--address", "100.64.1.2", "--port", "8765",
-    "--authorized-devices", "devices.json", "--history", "history.enc",
-]
-
-
-def test_service_refuses_to_listen_without_network_confirmation(monkeypatch, capsys):
-    monkeypatch.setattr(
-        service.preflight, "check_prerequisites", lambda env: pytest.fail("Unexpected setup")
-    )
+def test_lan_requires_explicit_address(capsys):
     with pytest.raises(SystemExit) as error:
-        service.main(ARGS)
+        service.main(["--mode", "lan-benchmark"])
     assert error.value.code == 2
-    assert "Windows firewall" in capsys.readouterr().err
+    assert "--address is required" in capsys.readouterr().err
 
 
 def test_service_reports_prerequisite_failure_before_starting_listener(monkeypatch, caplog):
@@ -29,16 +22,33 @@ def test_service_reports_prerequisite_failure_before_starting_listener(monkeypat
         service, "serve_lan_benchmark",
         lambda *args: pytest.fail("Unexpected LAN benchmark listener"),
     )
-    assert service.main([*ARGS, "--firewall-confirmed"]) == 1
+    assert service.main([]) == 1
     assert "Tailscale unavailable" in caplog.text
+    assert "firewall and Tailscale policy are not checked" in caplog.text
+
+
+def test_service_fails_closed_when_local_address_cannot_be_detected(monkeypatch, caplog):
+    monkeypatch.setattr(service.preflight, "check_prerequisites", lambda env, **kwargs: [])
+
+    def fail():
+        raise tailscale.TailscaleError("No active local Tailscale address is available")
+
+    monkeypatch.setattr(service.tailscale, "local_ipv4_address", fail)
+    monkeypatch.setattr(service, "EncryptedHistory", lambda path: pytest.fail("Unexpected setup"))
+    assert service.main([]) == 1
+    assert "No active local Tailscale address is available" in caplog.text
 
 
 @pytest.mark.parametrize(
-    "mode_arguments,address,require_tailscale",
-    [([], "100.64.1.2", True), (["--mode", "lan-benchmark"], "192.168.1.20", False)],
+    "mode_arguments,address,require_tailscale,use_defaults",
+    [
+        ([], "100.64.1.2", True, True),
+        ([], "100.64.1.2", True, False),
+        (["--mode", "lan-benchmark"], "192.168.1.20", False, False),
+    ],
 )
 def test_service_wires_local_models_and_selected_listener(
-    monkeypatch, caplog, mode_arguments, address, require_tailscale
+    monkeypatch, caplog, mode_arguments, address, require_tailscale, use_defaults
 ):
     calls = {}
     prerequisite_calls = {}
@@ -70,18 +80,28 @@ def test_service_wires_local_models_and_selected_listener(
     monkeypatch.setattr(service, "VoicePipeline", lambda *args: ("pipeline", args))
     monkeypatch.setattr(service, "serve_voice", serve)
     monkeypatch.setattr(service, "serve_lan_benchmark", serve_lan)
-    arguments = [
-        *mode_arguments, "--address", address, "--port", "8765", "--history", "history.enc",
+    def detect_address():
+        calls["detected"] = True
+        return address
+
+    monkeypatch.setattr(service.tailscale, "local_ipv4_address", detect_address)
+    arguments = [] if use_defaults else [
+        *mode_arguments, "--address", address, "--port", "9876", "--history", "history.enc",
+        "--authorized-devices", "devices.json", "--firewall-confirmed",
     ]
-    if require_tailscale:
-        arguments.extend(["--authorized-devices", "devices.json", "--firewall-confirmed"])
     assert service.main(arguments) == 0
     assert calls["unlocked"]
+    assert ("detected" in calls) is use_defaults
+    assert calls["history"] == (Path(r"C:\mina\history.enc") if use_defaults else Path("history.enc"))
     assert prerequisite_calls == {"require_tailscale": require_tailscale}
     if require_tailscale:
-        selected_address, port, _, handler = calls["listener"]
+        selected_address, port, allowlist, handler = calls["listener"]
+        assert allowlist == (
+            Path(r"C:\mina\authorized-devices.json") if use_defaults else Path("devices.json")
+        )
+        assert "firewall and Tailscale policy are not checked" in caplog.text
     else:
         assert "unencrypted and unauthenticated" in caplog.text
         selected_address, port, handler = calls["lan_listener"]
-    assert (selected_address, port) == (address, 8765)
+    assert (selected_address, port) == (address, 8765 if use_defaults else 9876)
     assert handler.keywords["pipeline"][1][1] == ("model", "catala")
