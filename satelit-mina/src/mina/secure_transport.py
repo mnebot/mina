@@ -70,9 +70,9 @@ def _tailnet_address(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Addres
 
 def _central_matches(address: str, expected_id: str) -> bool:
     result = _command_json("tailscale", "whois", "--json", address)
-    if not isinstance(result, dict) or not isinstance(result.get("Node"), dict):
+    node = result.get("Node") if isinstance(result, dict) else None
+    if not isinstance(node, dict):
         raise SecureTransportError("Tailscale did not identify the central device")
-    node = result["Node"]
     if node.get("StableID") != expected_id or not isinstance(node.get("Addresses"), list):
         return False
     for candidate in node["Addresses"]:

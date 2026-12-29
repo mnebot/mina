@@ -228,7 +228,7 @@ class SatelliteVoiceClient:
                 await self._abort_lost_audio(connection)
                 continue
             loss_before_detection = self._source.loss_count()
-            events = await _in_thread(lambda: self._capture.process(frame))
+            events = await _in_thread(lambda frame=frame: self._capture.process(frame))
             for event in events:
                 if not await self._capture_event(connection, event, loss_before_detection):
                     break
