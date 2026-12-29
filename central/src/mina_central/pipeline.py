@@ -22,7 +22,10 @@ from mina_central.tts import CatalanSpeechSynthesis, SpeechChunk, SpeechSynthesi
 
 
 _LOG = logging.getLogger(__name__)
-_SYSTEM = "Respon sempre en català."
+_SYSTEM = (
+    "Respon exclusivament en català, en una o dues frases curtes. "
+    "No facis llistes ni usis format Markdown."
+)
 _MAX_CONTEXT = 16000
 _MAX_RESPONSE = 16000
 _SEGMENT_LIMIT = 400
@@ -64,17 +67,22 @@ class VoicePipeline:
         model: LocalOllama,
         synthesis: CatalanSpeechSynthesis,
         history: EncryptedHistory,
+        *,
+        log_conversation: bool = False,
     ) -> None:
         self._recognition = recognition
         self._model = model
         self._synthesis = synthesis
         self._history = history
+        self._log_conversation = log_conversation
         self._stt_lock = asyncio.Lock()
         self._tts_lock = asyncio.Lock()
 
     async def _speak(self, session: VoiceSession, identifier: str, text: str, started: bool) -> bool:
         if not text.strip():
             return started
+        if self._log_conversation:
+            _LOG.info("Voice output interaction_id=%s text=%r", identifier, text)
         began = time.monotonic()
         async with self._tts_lock:
             chunks: Iterator[SpeechChunk] = self._synthesis.synthesize(text)
@@ -101,6 +109,8 @@ class VoicePipeline:
             utterance.interaction_id,
             time.monotonic() - began,
         )
+        if self._log_conversation:
+            _LOG.info("Voice input interaction_id=%s text=%r", utterance.interaction_id, transcript)
         snapshot = await _in_thread(self._history.snapshot)
         available = _MAX_CONTEXT - len(_SYSTEM) - len(transcript)
         if available < 0:

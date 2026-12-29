@@ -25,7 +25,11 @@ logger = logging.getLogger(__name__)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s.%(msecs)03d %(levelname)s %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
     parser = argparse.ArgumentParser(prog="mina-voice-input")
     parser.add_argument(
         "--audio-device", default=os.environ.get("MINA_AUDIO_DEVICE_NAME", "Jabra SPEAK 510")

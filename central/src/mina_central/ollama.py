@@ -35,12 +35,14 @@ def _read_line(line: bytes) -> tuple[str, bool]:
 
 class LocalOllama:
     def __init__(
-        self, model: str = "catala", *, transport: httpx.AsyncBaseTransport | None = None
+        self, model: str = "catala", *, transport: httpx.AsyncBaseTransport | None = None,
+        disable_thinking: bool = False,
     ) -> None:
         if not model or model != model.strip():
             raise ValueError("A local Ollama model name is required")
         self._model = model
         self._transport = transport
+        self._disable_thinking = disable_thinking
 
     async def stream(self, messages: list[dict[str, str]]) -> AsyncIterator[str]:
         if (
@@ -57,7 +59,9 @@ class LocalOllama:
         ):
             raise OllamaError("Invalid or oversized conversation context")
 
-        payload = {"model": self._model, "messages": messages, "stream": True}
+        payload: dict[str, object] = {"model": self._model, "messages": messages, "stream": True}
+        if self._disable_thinking:
+            payload["think"] = False
         try:
             async with httpx.AsyncClient(
                 base_url="http://127.0.0.1:11434",

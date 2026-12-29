@@ -113,6 +113,9 @@ Revisa `sudo systemctl status mina-voice-input.service` i el registre
 `/var/log/mina/service.log`. El flux nou no hi ha d'escriure àudio,
 transcripcions ni respostes. Els registres d'Ollama, Windows, altres eines i
 versions anteriors tenen polítiques independents; revisa'ls per separat.
+Les línies de logging de Python de la Pi inclouen la data i hora locals amb
+mil·lisegons (`AAAA-MM-DD HH:MM:SS.mmm`); les biblioteques natives poden
+utilitzar un altre format.
 Qualsevol persona que pugui parlar amb Mina pot utilitzar la informació de
 l'historial compartit.
 

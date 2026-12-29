@@ -9,6 +9,30 @@ Repositori monorepo per als components de Mina.
 
 La infraestructura compartida del repositori és a l'arrel: [GitHub Actions](.github/workflows/) i [OpenSpec](openspec/). Per a l'arquitectura i les instruccions del satèl·lit, consulta [satelit-mina/docs/](satelit-mina/docs/).
 
+## Actualització manual del satèl·lit
+
+Un `git pull` actualitza el repositori, però no el paquet instal·lat a
+`/opt/mina/current`. Per instal·lar el codi local a la Pi després del pull:
+
+```sh
+cd ~/mina/satelit-mina
+
+sudo systemctl stop mina-voice-input.service mina.service &&
+sudo /opt/mina/current/bin/python -m pip install --no-deps --force-reinstall . &&
+sudo systemctl start mina.service mina-voice-input.service
+```
+
+La instal·lació pressuposa que les dependències de veu i el servei Tailscale
+ja estan configurats. Si falla la instal·lació, els serveis queden aturats;
+revisa l'error abans de tornar-los a iniciar. Comprova l'executable i el servei:
+
+```sh
+/opt/mina/current/bin/mina-voice-input --help
+sudo systemctl status mina-voice-input.service --no-pager
+```
+
+Per al desplegament habitual, utilitza el [procés de candidats](satelit-mina/docs/proces-de-publicacio.md).
+
 ## Arrencada després de la instal·lació
 
 ### Ús normal amb Tailscale

@@ -41,6 +41,21 @@ def test_streams_first_fragment_before_completion_and_uses_local_ollama() -> Non
     asyncio.run(run())
 
 
+def test_disabling_thinking_is_sent_to_ollama() -> None:
+    async def run() -> None:
+        requests = []
+
+        def respond(request):
+            requests.append(json.loads(request.content))
+            return httpx.Response(200, content=b'{"message":{"content":"Bon dia"},"done":true}\n')
+
+        ollama = LocalOllama(transport=httpx.MockTransport(respond), disable_thinking=True)
+        assert [part async for part in ollama.stream(MESSAGES)] == ["Bon dia"]
+        assert requests[0]["think"] is False
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize(
     "body",
     [

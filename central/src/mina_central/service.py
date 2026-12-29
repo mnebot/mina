@@ -27,7 +27,11 @@ _LOG = logging.getLogger(__name__)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s.%(msecs)03d %(levelname)s %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
     parser = argparse.ArgumentParser(prog="mina-central-voice")
     parser.add_argument(
         "--mode", choices=("tailscale", "lan-benchmark"), default="tailscale",
@@ -40,10 +44,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--history", type=Path, default=Path(r"C:\mina\history.enc"))
     parser.add_argument(
+        "--no-thinking", action="store_true",
+        help="Disable Ollama thinking for compatible models",
+    )
+    parser.add_argument(
+        "--log-conversation", action="store_true",
+        help="Log recognized and generated text, including potentially sensitive content",
+    )
+    parser.add_argument(
         "--firewall-confirmed", action="store_true",
         help="Legacy confirmation; network restrictions are not checked automatically",
     )
     arguments = parser.parse_args(argv)
+    if arguments.log_conversation:
+        _LOG.warning("Conversation text logging is enabled; logs may contain sensitive information")
     lan_benchmark = arguments.mode == "lan-benchmark"
     if not 1 <= arguments.port <= 65535:
         parser.error("port must be between 1 and 65535")
@@ -75,8 +89,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         history.snapshot()
         recognition = CatalanSpeechRecognition(Path(os.environ["MINA_STT_MODEL_DIR"]))
         synthesis = CatalanSpeechSynthesis(Path(os.environ["MINA_PIPER_MODEL"]))
-        model = LocalOllama(os.environ.get("MINA_OLLAMA_MODEL", "catala").strip())
-        pipeline = VoicePipeline(recognition, model, synthesis, history)
+        model = LocalOllama(
+            os.environ.get("MINA_OLLAMA_MODEL", "catala").strip(),
+            disable_thinking=arguments.no_thinking,
+        )
+        pipeline = VoicePipeline(
+            recognition, model, synthesis, history,
+            log_conversation=arguments.log_conversation,
+        )
         handler = partial(handle_voice_connection, pipeline=pipeline)
         if lan_benchmark:
             run_listener = partial(

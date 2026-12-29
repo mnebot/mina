@@ -74,6 +74,13 @@ def test_pipeline_speaks_before_model_finishes_and_saves_shared_history(tmp_path
             final = await asyncio.wait_for(session.next_output(), 2)
             assert third.pcm.decode("utf-16-le") == "Com estàs?"
             assert final.control["type"] == "response.end"
+            assert observed[0] == {
+                "role": "system",
+                "content": (
+                    "Respon exclusivament en català, en una o dues frases curtes. "
+                    "No facis llistes ni usis format Markdown."
+                ),
+            }
             assert observed[-3:] == [
                 {"role": "user", "content": "Abans"},
                 {"role": "assistant", "content": "Resposta anterior"},
@@ -138,7 +145,10 @@ def test_fragmented_audio_reaches_catalan_stt_only_after_input_end(monkeypatch, 
     asyncio.run(run())
 
 
-def test_pipeline_logs_correlated_phase_durations_without_content(tmp_path, caplog):
+@pytest.mark.parametrize("log_conversation", [False, True])
+def test_pipeline_logs_correlated_phase_durations_without_content_by_default(
+    tmp_path, caplog, log_conversation
+):
     async def run():
         class PrivateRecognizer:
             def transcribe(self, pcm):
@@ -148,17 +158,21 @@ def test_pipeline_logs_correlated_phase_durations_without_content(tmp_path, capl
         class Model:
             async def stream(self, messages):
                 assert messages[-1]["content"] == "frase secreta de prova"
-                yield "resposta privada de prova."
+                yield "resposta privada de prova. "
+                yield "Segona frase.\n"
 
         store = history.EncryptedHistory(tmp_path / "history", Account())
         session = VoiceSession()
         worker = asyncio.create_task(
-            pipeline.VoicePipeline(PrivateRecognizer(), Model(), Synthesizer(), store).run(session)
+            pipeline.VoicePipeline(
+                PrivateRecognizer(), Model(), Synthesizer(), store,
+                log_conversation=log_conversation,
+            ).run(session)
         )
         caplog.set_level(logging.INFO)
         try:
             send_utterance(session)
-            for _ in range(3):
+            for _ in range(4):
                 await asyncio.wait_for(session.next_output(), 2)
         finally:
             session.close()
@@ -174,8 +188,14 @@ def test_pipeline_logs_correlated_phase_durations_without_content(tmp_path, capl
         "Voice Piper first PCM",
     ):
         assert f"{phase} interaction_id={FIRST} duration=" in caplog.text
-    assert "frase secreta de prova" not in caplog.text
-    assert "resposta privada de prova" not in caplog.text
+    if log_conversation:
+        assert f"Voice input interaction_id={FIRST} text='frase secreta de prova'" in caplog.text
+        assert f"Voice output interaction_id={FIRST} text='resposta privada de prova. '" in caplog.text
+        assert f"Voice output interaction_id={FIRST} text='Segona frase.\\n'" in caplog.text
+    else:
+        assert "frase secreta de prova" not in caplog.text
+        assert "resposta privada de prova" not in caplog.text
+        assert "Segona frase" not in caplog.text
     assert r"\x00" not in caplog.text
 
 
@@ -184,7 +204,7 @@ def test_erased_turns_are_not_used_for_a_later_interaction(tmp_path):
         class Model:
             async def stream(self, messages):
                 assert messages == [
-                    {"role": "system", "content": "Respon sempre en català."},
+                    {"role": "system", "content": pipeline._SYSTEM},
                     {"role": "user", "content": "Bon dia"},
                 ]
                 yield "Hola."

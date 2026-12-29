@@ -103,14 +103,28 @@ $env:MINA_PIPER_MODEL = 'C:\models\ca_ES-upc_ona-medium.onnx'
 ```
 
 Opcionalment, `MINA_OLLAMA_MODEL` canvia el nom local del model, que per defecte
-és `catala`. La comprovació informa de prerequisits absents amb codi de sortida
+és `catala`. Per a models com Qwen3 que poden esgotar el límit de tokens
+pensant abans de respondre, inicia el servei amb `--no-thinking` per demanar a
+Ollama que desactivi aquest mode. Sense l'opció s'utilitza el valor predeterminat
+del model; el comportament depèn de la compatibilitat de la versió d'Ollama i
+del model.
+
+La central demana al model respostes en català d'una o dues frases curtes,
+sense llistes ni Markdown. El model pot no seguir aquestes instruccions en
+tots els casos.
+
+La comprovació informa de prerequisits absents amb codi de sortida
 no zero i només consulta `/api/tags` a Ollama local: no inicia inferència.
 La presència dels fitxers no demostra que els models funcionin ni que el
 dispositiu estigui autoritzat. Tailscale s'ha d'utilitzar també per Wi-Fi.
 
 ## Mesures de latència
 
-El servei central registra durades INFO amb `interaction_id`, sense àudio,
+Les línies del logging de Python inclouen la data i hora locals amb
+mil·lisegons (`AAAA-MM-DD HH:MM:SS.mmm`). Els missatges de biblioteques natives
+poden tenir un format diferent.
+
+Per defecte, el servei central registra durades INFO amb `interaction_id`, sense àudio,
 transcripcions, respostes ni secrets:
 
 - `Voice input receive`: des de l'inici de la interacció fins que arriba
@@ -129,6 +143,13 @@ Els intervals utilitzen el rellotge monotònic del central. Els dos temps del
 model són acumulats des del mateix inici, no trams que s'hagin de sumar. La
 latència des del final de veu fins al primer àudio reproduït es mesura al
 satèl·lit i inclou el transport i la preparació de la sortida.
+
+Per diagnosticar el reconeixement i les respostes, inicia la central amb
+`--log-conversation`. Registra la transcripció i cada segment de resposta amb
+el seu `interaction_id` a la sortida de logs de la central. Els textos poden
+contenir informació sensible i quedar desats en clar pel terminal o el sistema
+de registre; restringeix-hi l'accés i elimina'ls segons la teva política de
+retenció. Desactiva l'opció quan acabis.
 
 ## Xarxa i arrencada
 

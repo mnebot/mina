@@ -1,3 +1,7 @@
+import os
+import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -14,6 +18,39 @@ ARGS = [
     "--central-port", "8765",
     "--central-device-id", "central-id",
 ]
+
+
+@pytest.mark.parametrize(
+    "script,expected",
+    [
+        (
+            "from mina import voice_input\n"
+            "def fail(_): raise voice_input.VoiceAdapterError('timestamp check')\n"
+            "voice_input.OpenWakeWordDetector = fail\n"
+            "voice_input.main(['--central-host', 'central', '--central-device-id', 'id'])\n",
+            "ERROR Unable to start Mina voice input: timestamp check",
+        ),
+        (
+            "import logging\n"
+            "from mina import service\n"
+            "service.serve = lambda *args, **kwargs: logging.getLogger('mina.test').info('timestamp check')\n"
+            "service.main()\n",
+            "INFO timestamp check",
+        ),
+    ],
+)
+def test_satellite_service_logs_include_local_timestamp_with_milliseconds(script, expected):
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True, text=True, check=True, env=env, timeout=30,
+    )
+    assert re.search(
+        r"(?m)^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} "
+        + re.escape(expected) + r"$",
+        result.stderr,
+    )
 
 
 def test_voice_input_requires_host_and_authorized_central_for_secure_mode(monkeypatch, capsys):

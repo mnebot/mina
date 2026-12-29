@@ -1,8 +1,31 @@
+import os
+import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from mina_central import service, tailscale
+
+
+def test_service_logs_include_local_timestamp_with_milliseconds():
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
+    result = subprocess.run(
+        [
+            sys.executable, "-c",
+            "from mina_central import service; "
+            "service.preflight.check_prerequisites = lambda *a, **k: ['test prerequisite']; "
+            "service.main([])",
+        ],
+        capture_output=True, text=True, check=True, env=env, timeout=30,
+    )
+    assert re.search(
+        r"(?m)^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} "
+        r"ERROR test prerequisite$",
+        result.stderr,
+    )
 
 
 def test_lan_requires_explicit_address(capsys):
@@ -76,8 +99,13 @@ def test_service_wires_local_models_and_selected_listener(
     monkeypatch.setattr(service, "EncryptedHistory", History)
     monkeypatch.setattr(service, "CatalanSpeechRecognition", lambda path: ("stt", path))
     monkeypatch.setattr(service, "CatalanSpeechSynthesis", lambda path: ("tts", path))
-    monkeypatch.setattr(service, "LocalOllama", lambda model: ("model", model))
-    monkeypatch.setattr(service, "VoicePipeline", lambda *args: ("pipeline", args))
+    monkeypatch.setattr(
+        service, "LocalOllama",
+        lambda model, *, disable_thinking: ("model", model, disable_thinking),
+    )
+    monkeypatch.setattr(
+        service, "VoicePipeline", lambda *args, **kwargs: ("pipeline", args, kwargs)
+    )
     monkeypatch.setattr(service, "serve_voice", serve)
     monkeypatch.setattr(service, "serve_lan_benchmark", serve_lan)
     def detect_address():
@@ -104,4 +132,35 @@ def test_service_wires_local_models_and_selected_listener(
         assert "unencrypted and unauthenticated" in caplog.text
         selected_address, port, handler = calls["lan_listener"]
     assert (selected_address, port) == (address, 8765 if use_defaults else 9876)
-    assert handler.keywords["pipeline"][1][1] == ("model", "catala")
+    assert handler.keywords["pipeline"][1][1] == ("model", "catala", False)
+    assert handler.keywords["pipeline"][2] == {"log_conversation": False}
+
+
+def test_service_passes_diagnostic_and_no_thinking_options(monkeypatch, caplog):
+    monkeypatch.setattr(service.preflight, "check_prerequisites", lambda env, **kwargs: [])
+    monkeypatch.setenv("MINA_STT_MODEL_DIR", "whisper")
+    monkeypatch.setenv("MINA_PIPER_MODEL", "ona.onnx")
+
+    class History:
+        def __init__(self, path):
+            pass
+
+        def snapshot(self):
+            pass
+
+    async def serve(address, port, allowlist, handler):
+        assert handler.keywords["pipeline"] is True
+
+    monkeypatch.setattr(service, "EncryptedHistory", History)
+    monkeypatch.setattr(service, "CatalanSpeechRecognition", lambda path: None)
+    monkeypatch.setattr(service, "CatalanSpeechSynthesis", lambda path: None)
+    monkeypatch.setattr(service, "LocalOllama", lambda model, *, disable_thinking: disable_thinking)
+    monkeypatch.setattr(
+        service, "VoicePipeline",
+        lambda stt, model, tts, history, *, log_conversation: model and log_conversation,
+    )
+    monkeypatch.setattr(service, "serve_voice", serve)
+    assert service.main([
+        "--address", "100.64.1.2", "--no-thinking", "--log-conversation"
+    ]) == 0
+    assert "Conversation text logging is enabled" in caplog.text

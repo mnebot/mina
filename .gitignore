@@ -8,3 +8,6 @@ build/
 .coverage
 .coverage.*
 coverage.xml
+/--address
+/--authorized-devices
+/--history
