@@ -12,7 +12,7 @@ from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 from websockets.exceptions import InvalidStatus
 
-from mina_central import history, listener, ollama, pipeline, tailscale, tts
+from mina_central import listener, ollama, pipeline, tailscale, tts
 from mina_central.voice_connection import handle_voice_connection
 
 
@@ -28,14 +28,6 @@ finally:
 
 WAKE = b"\1\0" * 1280
 SILENCE = b"\0\0" * 1280
-
-
-class Account:
-    def protect(self, key):
-        return key
-
-    def unprotect(self, protected):
-        return protected
 
 
 class Source:
@@ -93,7 +85,7 @@ class Player:
                 return item
 
 
-def test_authenticated_simulated_satellite_conversation_and_recovery(monkeypatch, tmp_path, caplog):
+def test_authenticated_simulated_satellite_conversation(monkeypatch, tmp_path, caplog):
     async def run():
         ready = asyncio.get_running_loop().create_future()
         authorized = tmp_path / "devices.json"
@@ -102,8 +94,6 @@ def test_authenticated_simulated_satellite_conversation_and_recovery(monkeypatch
         peer_lock = threading.Lock()
         cancelled = asyncio.Event()
         prompts = []
-        account = Account()
-        history_file = tmp_path / "history"
 
         def verify_peer(address, port, allowed):
             with peer_lock:
@@ -155,12 +145,10 @@ def test_authenticated_simulated_satellite_conversation_and_recovery(monkeypatch
         recognizer = Recognition()
         model = Model()
         synthesis = Synthesis()
-        active = [pipeline.VoicePipeline(
-            recognizer, model, synthesis, history.EncryptedHistory(history_file, account)
-        )]
+        active = pipeline.VoicePipeline(recognizer, model, synthesis)
 
         async def handler(connection):
-            await handle_voice_connection(connection, active[0])
+            await handle_voice_connection(connection, active)
 
         monkeypatch.setattr(tailscale, "local_address", lambda address: address)
         monkeypatch.setattr(tailscale, "authorize_peer", verify_peer)
@@ -213,17 +201,11 @@ def test_authenticated_simulated_satellite_conversation_and_recovery(monkeypatch
             assert all(identifier != first for identifier, _ in player.records[1:])
             await stop_client(worker)
 
-            restored_store = history.EncryptedHistory(history_file, account)
-            assert restored_store.snapshot().turns == (
-                history.Turn("pregunta privada 2", "Resposta privada."),
-            )
-            active[0] = pipeline.VoicePipeline(recognizer, model, synthesis, restored_store)
             source, player, worker = await make_client(url)
             source.speak()
             await player.next("finish")
-            assert prompts[-1][-3:] == [
-                {"role": "user", "content": "pregunta privada 2"},
-                {"role": "assistant", "content": "Resposta privada."},
+            assert prompts[-1] == [
+                {"role": "system", "content": pipeline._SYSTEM},
                 {"role": "user", "content": "pregunta privada 3"},
             ]
             source.speak()

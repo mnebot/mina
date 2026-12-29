@@ -71,6 +71,60 @@ def test_listener_does_not_start_with_missing_authorization_file(monkeypatch, tm
     asyncio.run(run())
 
 
+def test_lan_benchmark_listener_binds_only_the_selected_address(monkeypatch):
+    async def run() -> None:
+        settings = {}
+        ready = asyncio.get_running_loop().create_future()
+
+        class FakeServer:
+            async def __aenter__(self):
+                ready.set_result(True)
+                return self
+
+            async def __aexit__(self, *args):
+                settings["stopped"] = True
+
+        def fake_serve(handler, address, port, **kwargs):
+            settings.update({"handler": handler, "address": address, "port": port, **kwargs})
+            return FakeServer()
+
+        async def handler(connection):
+            pass
+
+        monkeypatch.setattr(listener, "serve", fake_serve)
+        monkeypatch.setattr(
+            tailscale, "local_address", lambda *_: pytest.fail("Unexpected Tailscale lookup")
+        )
+        task = asyncio.create_task(
+            listener.serve_lan_benchmark("192.168.1.20", 9000, handler)
+        )
+        try:
+            await asyncio.wait_for(ready, 2)
+            assert settings["address"] == "192.168.1.20"
+            assert settings["port"] == 9000
+            assert settings["compression"] is None
+            assert "create_connection" not in settings
+            assert "process_request" not in settings
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        assert settings["stopped"]
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("address", ["0.0.0.0", "::", "127.0.0.1", "100.64.1.2", "8.8.8.8"])
+def test_lan_benchmark_listener_rejects_non_test_addresses(monkeypatch, address):
+    monkeypatch.setattr(listener, "serve", lambda *args, **kwargs: pytest.fail("Unexpected bind"))
+
+    async def handler(connection):
+        pass
+
+    with pytest.raises(ValueError, match="private network IP"):
+        asyncio.run(listener.serve_lan_benchmark(address, 9000, handler))
+
+
 def test_listener_revocation_isolated_between_simulated_devices(monkeypatch, tmp_path, caplog) -> None:
     caplog.set_level(logging.DEBUG, logger="mina_central.voice_transport")
     caplog.set_level(logging.WARNING, logger="websockets.client")

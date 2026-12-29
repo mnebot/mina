@@ -28,6 +28,32 @@ def test_local_listener_must_use_current_tailscale_address(monkeypatch) -> None:
         tailscale.local_address(ADDRESS)
 
 
+def test_detects_local_ipv4_when_ipv6_is_also_available(monkeypatch) -> None:
+    monkeypatch.setattr(
+        tailscale, "_query",
+        lambda *args: status(["fd7a:115c:a1e0::1", ADDRESS]),
+    )
+    assert tailscale.local_ipv4_address() == ADDRESS
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        status(state="Stopped"),
+        {"BackendState": "Running", "Self": {"TailscaleIPs": []}},
+        {"BackendState": "Running", "Self": {"TailscaleIPs": ["fd7a:115c:a1e0::1"]}},
+        status([ADDRESS, PEER]),
+        status(["192.168.1.1"]),
+        status([None]),
+        {"BackendState": "Running", "Self": None},
+    ],
+)
+def test_local_ipv4_detection_rejects_unavailable_or_invalid_status(monkeypatch, response) -> None:
+    monkeypatch.setattr(tailscale, "_query", lambda *args: response)
+    with pytest.raises(tailscale.TailscaleError):
+        tailscale.local_ipv4_address()
+
+
 def test_only_individually_authorized_device_is_accepted(monkeypatch) -> None:
     queries = []
 

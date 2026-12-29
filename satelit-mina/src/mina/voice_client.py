@@ -16,6 +16,7 @@ from mina.voice_capture import CaptureEvent, PostWakeCapture
 
 _LOG = logging.getLogger(__name__)
 _INTERACTION_ERROR = "interaction.error"
+_AUDIO_CHUNK = "audio.chunk"
 _ERROR_CODES = {
     "invalid_message", "audio_error", "stt_error", "model_error", "tts_error",
     "overloaded", "internal_error",
@@ -81,7 +82,7 @@ def _control(value: str) -> dict[str, object]:
                 and _integer(message["channels"], 1, 1)
                 and message["encoding"] == "pcm_s16le"
             )
-        elif kind == "audio.chunk":
+        elif kind == _AUDIO_CHUNK:
             valid = (
                 set(message) == header | {"stream", "sequence", "byte_length"}
                 and message["stream"] == "output"
@@ -124,14 +125,22 @@ class SatelliteVoiceClient:
         self._input_sequence = 0
         self._output_sequence = 0
         self._loss_count = 0
+        self._wake_detected_at: float | None = None
         self._speech_ended_at: float | None = None
         self._send_lock = asyncio.Lock()
 
     def _record_first_audio(self, identifier: str, played_at: float) -> None:
-        if identifier == self._current and self._speech_ended_at is not None:
+        if (
+            identifier == self._current
+            and self._wake_detected_at is not None
+            and self._speech_ended_at is not None
+        ):
             _LOG.info(
-                "Voice response latency to first output: %.3f seconds",
+                "Voice first audio interaction_id=%s end_of_speech_to_first_audio=%.3f "
+                "wake_to_first_audio=%.3f",
+                identifier,
                 max(0.0, played_at - self._speech_ended_at),
+                max(0.0, played_at - self._wake_detected_at),
             )
 
     async def _send(
@@ -144,7 +153,9 @@ class SatelliteVoiceClient:
             if pcm is not None:
                 await connection.send(pcm)
 
-    async def _start_interaction(self, connection: ClientConnection, loss_count: int) -> None:
+    async def _start_interaction(
+        self, connection: ClientConnection, loss_count: int, detected_at: float
+    ) -> None:
         if len(self._known) >= 4096:
             raise SatelliteVoiceError("Voice connection interaction limit reached")
         previous = self._current
@@ -155,7 +166,9 @@ class SatelliteVoiceClient:
         self._input_sequence = 0
         self._output_sequence = 0
         self._loss_count = loss_count
+        self._wake_detected_at = detected_at
         self._speech_ended_at = None
+        _LOG.info("Voice wake detected interaction_id=%s", identifier)
         await self._player.stop()
         if previous is not None:
             await self._send(connection, "interaction.cancel", previous)
@@ -173,7 +186,7 @@ class SatelliteVoiceClient:
         self, connection: ClientConnection, event: CaptureEvent, loss_count: int
     ) -> bool:
         if event.kind == "start":
-            await self._start_interaction(connection, loss_count)
+            await self._start_interaction(connection, loss_count, time.monotonic())
             return True
         if self._stage == "finished":
             self._capture.reset()
@@ -185,12 +198,19 @@ class SatelliteVoiceClient:
             return False
         if event.kind == "audio":
             await self._send(
-                connection, "audio.chunk", self._current, event.pcm,
+                connection, _AUDIO_CHUNK, self._current, event.pcm,
                 stream="input", sequence=self._input_sequence, byte_length=len(event.pcm),
             )
             self._input_sequence += 1
         elif event.kind == "end":
             self._speech_ended_at = time.monotonic()
+            _LOG.info(
+                "Voice speech end interaction_id=%s wake_to_speech_end=%.3f",
+                self._current,
+                max(0.0, self._speech_ended_at - self._wake_detected_at)
+                if self._wake_detected_at is not None
+                else 0.0,
+            )
             self._stage = "waiting"
             await self._send(connection, "input.end", self._current)
         elif event.kind == "empty":
@@ -208,7 +228,7 @@ class SatelliteVoiceClient:
                 await self._abort_lost_audio(connection)
                 continue
             loss_before_detection = self._source.loss_count()
-            events = await _in_thread(lambda: self._capture.process(frame))
+            events = await _in_thread(lambda frame=frame: self._capture.process(frame))
             for event in events:
                 if not await self._capture_event(connection, event, loss_before_detection):
                     break
@@ -249,7 +269,7 @@ class SatelliteVoiceClient:
         self, connection: ClientConnection, identifier: str, control: dict[str, object]
     ) -> None:
         kind = control["type"]
-        if kind == "audio.chunk":
+        if kind == _AUDIO_CHUNK:
             await self._receive_chunk(connection, identifier, control)
         elif identifier != self._current:
             return
@@ -278,6 +298,8 @@ class SatelliteVoiceClient:
         self._current = None
         self._known.clear()
         self._stage = "idle"
+        self._wake_detected_at = None
+        self._speech_ended_at = None
         tasks = [
             asyncio.create_task(self._capture_audio(connection)),
             asyncio.create_task(self._receive_audio(connection)),

@@ -34,6 +34,21 @@ def test_audio_is_streamed_only_after_wake_and_ends_on_silence():
     assert capture.process(SILENCE) == []
 
 
+@pytest.mark.parametrize(("silence_seconds", "silent_frames"), [(None, 13), (2, 25)])
+def test_default_silence_is_one_second_and_override_is_preserved(
+    silence_seconds, silent_frames
+):
+    options = {} if silence_seconds is None else {"silence_seconds": silence_seconds}
+    capture = PostWakeCapture(Wake(), Vad(), **options)
+    capture.process(FRAME)
+    assert [event.kind for event in capture.process(FRAME)] == ["audio"]
+
+    for _ in range(silent_frames - 1):
+        assert all(event.kind != "end" for event in capture.process(SILENCE))
+    events = capture.process(SILENCE)
+    assert events[-1].kind == "end"
+
+
 def test_capture_stops_at_exact_twenty_five_second_limit():
     capture = PostWakeCapture(Wake(), Vad())
     capture.process(FRAME)

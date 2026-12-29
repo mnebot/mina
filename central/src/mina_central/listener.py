@@ -1,7 +1,8 @@
-"""Tailscale-only listener; Windows firewall restrictions remain mandatory."""
+"""Authenticated Tailscale listener and isolated LAN benchmark listener."""
 
 import asyncio
 from collections.abc import Awaitable, Callable
+import ipaddress
 import logging
 from pathlib import Path
 
@@ -13,6 +14,12 @@ from mina_central.authorization import DeviceAuthorization, load_allowlist
 
 
 _STATUS_INTERVAL_SECONDS = 2
+_LAN_BENCHMARK_NETWORKS = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("fc00::/7"),
+)
 
 
 # WebSocket DEBUG logs otherwise include frame payloads, including PCM audio.
@@ -72,3 +79,36 @@ async def serve_voice(
             allowed = await asyncio.to_thread(load_allowlist, allowlist_file)
             await devices.replace(allowed)
             await devices.revalidate()
+
+
+def validate_lan_benchmark_address(address: str) -> str:
+    try:
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        raise ValueError("LAN benchmark address must be a private network IP address") from None
+    if getattr(parsed, "scope_id", None) is not None or not any(
+        parsed in network for network in _LAN_BENCHMARK_NETWORKS
+    ):
+        raise ValueError("LAN benchmark address must be a private network IP address")
+    return str(parsed)
+
+
+async def serve_lan_benchmark(
+    address: str,
+    port: int,
+    handler: Callable[[ServerConnection], Awaitable[None]],
+) -> None:
+    bind_address = validate_lan_benchmark_address(address)
+    if isinstance(port, bool) or not 1 <= port <= 65535:
+        raise ValueError("A valid listener port is required")
+
+    async with serve(
+        handler,
+        bind_address,
+        port,
+        compression=None,
+        max_size=32000,
+        max_queue=4,
+        logger=_transport_logger,
+    ):
+        await asyncio.Future()

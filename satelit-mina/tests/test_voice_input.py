@@ -1,3 +1,7 @@
+import os
+import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -16,7 +20,40 @@ ARGS = [
 ]
 
 
-def test_voice_input_requires_model_and_authorized_central(monkeypatch, capsys):
+@pytest.mark.parametrize(
+    "script,expected",
+    [
+        (
+            "from mina import voice_input\n"
+            "def fail(_): raise voice_input.VoiceAdapterError('timestamp check')\n"
+            "voice_input.OpenWakeWordDetector = fail\n"
+            "voice_input.main(['--central-host', 'central', '--central-device-id', 'id'])\n",
+            "ERROR Unable to start Mina voice input: timestamp check",
+        ),
+        (
+            "import logging\n"
+            "from mina import service\n"
+            "service.serve = lambda *args, **kwargs: logging.getLogger('mina.test').info('timestamp check')\n"
+            "service.main()\n",
+            "INFO timestamp check",
+        ),
+    ],
+)
+def test_satellite_service_logs_include_local_timestamp_with_milliseconds(script, expected):
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True, text=True, check=True, env=env, timeout=30,
+    )
+    assert re.search(
+        r"(?m)^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} "
+        + re.escape(expected) + r"$",
+        result.stderr,
+    )
+
+
+def test_voice_input_requires_host_and_authorized_central_for_secure_mode(monkeypatch, capsys):
     for name in (
         "MINA_WAKE_WORD_MODEL_PATH", "MINA_CENTRAL_HOST",
         "MINA_CENTRAL_PORT", "MINA_CENTRAL_DEVICE_ID",
@@ -25,14 +62,50 @@ def test_voice_input_requires_model_and_authorized_central(monkeypatch, capsys):
     with pytest.raises(SystemExit) as error:
         voice_input.main([])
     assert error.value.code == 2
-    assert "MINA_WAKE_WORD_MODEL_PATH" in capsys.readouterr().err
-    with pytest.raises(SystemExit) as error:
-        voice_input.main(["--wake-word-model", "mina.onnx"])
-    assert error.value.code == 2
     assert "MINA_CENTRAL_HOST" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as error:
+        voice_input.main(["--central-host", "central.tailnet", "--transport-mode", "tailscale"])
+    assert error.value.code == 2
+    assert "MINA_CENTRAL_DEVICE_ID" in capsys.readouterr().err
+
+    monkeypatch.setenv("MINA_CENTRAL_HOST", "192.168.1.20")
+    with pytest.raises(SystemExit) as error:
+        voice_input.main([])
+    assert error.value.code == 2
+    assert "MINA_CENTRAL_DEVICE_ID" in capsys.readouterr().err
+
+    monkeypatch.setenv("MINA_CENTRAL_DEVICE_ID", "")
+    with pytest.raises(SystemExit) as error:
+        voice_input.main(["--central-host", "192.168.1.20"])
+    assert error.value.code == 2
+    assert "MINA_CENTRAL_DEVICE_ID" in capsys.readouterr().err
 
 
-def test_voice_input_uses_secure_central_and_closes_capture(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    "args,expected",
+    [
+        (["--central-host", "central.tailnet"], "private network IP address"),
+        (["--central-host", "192.168.1.20", "--central-port", "0"], "valid port"),
+    ],
+)
+def test_voice_input_rejects_invalid_lan_configuration(monkeypatch, capsys, args, expected):
+    monkeypatch.delenv("MINA_CENTRAL_DEVICE_ID", raising=False)
+    with pytest.raises(SystemExit) as error:
+        voice_input.main(args)
+    assert error.value.code == 2
+    assert expected in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "silence_env,silence_args,expected_silence",
+    [
+        (None, [], 1), ("2", [], 2),
+        ("2", ["--silence-seconds", "4", "--central-host", "central.tailnet"], 4),
+    ],
+)
+def test_voice_input_uses_secure_central_and_closes_capture(
+    monkeypatch, tmp_path, silence_env, silence_args, expected_silence
+):
     calls = {}
 
     class Audio:
@@ -75,14 +148,103 @@ def test_voice_input_uses_secure_central_and_closes_capture(monkeypatch, tmp_pat
     monkeypatch.setenv("MINA_CENTRAL_HOST", "central.tailnet")
     monkeypatch.setenv("MINA_CENTRAL_PORT", "8765")
     monkeypatch.setenv("MINA_CENTRAL_DEVICE_ID", "central-id")
-    monkeypatch.setenv("MINA_SILENCE_SECONDS", "2")
-    assert voice_input.main([]) == 0
+    if silence_env is None:
+        monkeypatch.delenv("MINA_SILENCE_SECONDS", raising=False)
+    else:
+        monkeypatch.setenv("MINA_SILENCE_SECONDS", silence_env)
+    assert voice_input.main(silence_args) == 0
     assert calls["transport"] == ("central.tailnet", 8765, "central-id")
     assert calls["audio"] == ("alsa", "Jabra SPEAK 510", "vad")
-    assert calls["capture"] == (("wake", model), "vad", 2)
+    assert calls["capture"] == (("wake", model), "vad", expected_silence)
     assert calls["closed"]
     assert not hasattr(voice_input, "FasterWhisperSpeechRecognition")
     assert not hasattr(voice_input, "MinaServiceTextInput")
+
+
+@pytest.mark.parametrize(
+    "args,model_env,port_env,device_id,expected_host,expected_model,expected_port",
+    [
+        (
+            ["--central-host", "192.168.1.20"], None, None, None,
+            "192.168.1.20", "/opt/mina/models/mina.onnx", 8765,
+        ),
+        (
+            ["--transport-mode", "lan-benchmark"], "env.onnx", "9876", "central-id",
+            "192.168.1.21", "env.onnx", 9876,
+        ),
+        (
+            ["--transport-mode", "lan-benchmark", "--wake-word-model", "cli.onnx",
+             "--central-port", "6789"],
+            "env.onnx", "9876", None, "192.168.1.21", "cli.onnx", 6789,
+        ),
+    ],
+)
+def test_voice_input_uses_lan_transport(
+    monkeypatch, caplog, args, model_env, port_env, device_id,
+    expected_host, expected_model, expected_port,
+):
+    caplog.set_level("INFO", logger="mina.voice_input")
+    calls = {}
+
+    class Audio:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def close(self):
+            calls["closed"] = True
+
+    class Capture:
+        def __init__(self, *args, **kwargs):
+            pass
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def run(self, websocket):
+            pass
+
+    class LanTransport:
+        def __init__(self, host, port):
+            calls["endpoint"] = (host, port)
+
+        async def run(self, handler):
+            calls["ran"] = True
+
+    def wake_word(model):
+        calls["model"] = model
+        return object()
+
+    monkeypatch.setattr(voice_input, "OpenWakeWordDetector", wake_word)
+    monkeypatch.setattr(voice_input, "WebRtcVoiceActivityDetector", lambda: object())
+    monkeypatch.setattr(voice_input, "AlsaAudioDeviceBackend", lambda: object())
+    monkeypatch.setattr(voice_input, "JabraAudioCapture", Audio)
+    monkeypatch.setattr(voice_input, "JabraAudioPlayback", lambda **kwargs: object())
+    monkeypatch.setattr(voice_input, "PostWakeCapture", Capture)
+    monkeypatch.setattr(voice_input, "SatelliteVoiceClient", Client)
+    monkeypatch.setattr(voice_input, "LanBenchmarkVoiceTransport", LanTransport)
+    monkeypatch.setattr(
+        voice_input, "SecureVoiceTransport",
+        lambda *args: pytest.fail("Secure mode should not be selected"),
+    )
+    monkeypatch.setenv("MINA_CENTRAL_HOST", "192.168.1.21")
+    for name, value in (
+        ("MINA_WAKE_WORD_MODEL_PATH", model_env),
+        ("MINA_CENTRAL_PORT", port_env),
+        ("MINA_CENTRAL_DEVICE_ID", device_id),
+    ):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+
+    assert voice_input.main(args) == 0
+    assert calls == {
+        "model": Path(expected_model), "endpoint": (expected_host, expected_port),
+        "ran": True, "closed": True,
+    }
+    assert "waiting for the LAN benchmark central" in caplog.text
+    assert "unencrypted and unauthenticated" in caplog.text
 
 
 def test_voice_input_surfaces_audio_startup_failure(monkeypatch, caplog):

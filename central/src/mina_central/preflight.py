@@ -13,11 +13,9 @@ from mina_central import tailscale
 def _check_imports() -> list[str]:
     errors = []
     modules = (
-        "cryptography", "faster_whisper", "filelock", "piper_tts", "websockets",
+        "emoji", "faster_whisper", "piper_tts", "websockets",
         "jsonschema", "httpx", "soxr",
     )
-    if sys.platform == "win32":
-        modules += ("win32crypt",)
     for module in modules:
         try:
             importlib.import_module(module)
@@ -79,13 +77,16 @@ def _check_ollama(model: str) -> list[str]:
     return []
 
 
-def check_prerequisites(environ: dict[str, str]) -> list[str]:
+def check_prerequisites(
+    environ: dict[str, str], *, require_tailscale: bool = True
+) -> list[str]:
     errors = []
     if sys.platform != "win32":
         errors.append("The central service requires Windows")
     errors.extend(_check_imports())
     errors.extend(_check_model_files(environ))
-    errors.extend(_check_tailscale())
+    if require_tailscale:
+        errors.extend(_check_tailscale())
     model = environ.get("MINA_OLLAMA_MODEL", "catala").strip()
     if not model:
         errors.append("MINA_OLLAMA_MODEL must not be empty")

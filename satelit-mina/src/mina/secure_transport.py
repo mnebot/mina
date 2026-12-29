@@ -11,6 +11,7 @@ import shutil
 import socket
 import subprocess
 
+from mina.transport_logging import transport_logger as _transport_logger
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import WebSocketException
 
@@ -22,21 +23,6 @@ _NETWORKS = (
 )
 _RETRY_SECONDS = 2
 _MONITOR_SECONDS = 2
-
-
-# WebSocket DEBUG logs otherwise include frame payloads, including PCM audio.
-class _RedactTransportLog(logging.Filter):
-    def filter(self, record: logging.LogRecord) -> bool:
-        record.msg = "WebSocket transport diagnostic; details omitted"
-        record.args = ()
-        record.exc_info = None
-        record.exc_text = None
-        record.stack_info = None
-        return True
-
-
-_transport_logger = logging.getLogger("mina.voice_transport")
-_transport_logger.addFilter(_RedactTransportLog())
 
 
 class SecureTransportError(RuntimeError):
@@ -84,9 +70,9 @@ def _tailnet_address(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Addres
 
 def _central_matches(address: str, expected_id: str) -> bool:
     result = _command_json("tailscale", "whois", "--json", address)
-    if not isinstance(result, dict) or not isinstance(result.get("Node"), dict):
+    node = result.get("Node") if isinstance(result, dict) else None
+    if not isinstance(node, dict):
         raise SecureTransportError("Tailscale did not identify the central device")
-    node = result["Node"]
     if node.get("StableID") != expected_id or not isinstance(node.get("Addresses"), list):
         return False
     for candidate in node["Addresses"]:
@@ -99,6 +85,33 @@ def _central_matches(address: str, expected_id: str) -> bool:
         if str(interface.ip) == address and interface.network.prefixlen == interface.max_prefixlen:
             return True
     return False
+
+
+def _local_routes(
+    own_addresses: list[object], interfaces: list[object]
+) -> list[tuple[ipaddress.IPv4Address | ipaddress.IPv6Address, str]]:
+    local_routes = []
+    for value in own_addresses:
+        if not isinstance(value, str):
+            raise SecureTransportError("Tailscale returned an invalid local address")
+        local = _tailnet_address(value)
+        for item in interfaces:
+            if not isinstance(item, dict):
+                raise SecureTransportError("Cannot identify the Tailscale interface")
+            info = item.get("linkinfo")
+            addresses = item.get("addr_info")
+            flags = item.get("flags")
+            if (
+                isinstance(info, dict)
+                and info.get("info_kind") == "tun"
+                and isinstance(item.get("ifname"), str)
+                and isinstance(flags, list)
+                and "UP" in flags
+                and isinstance(addresses, list)
+                and any(isinstance(entry, dict) and entry.get("local") == str(local) for entry in addresses)
+            ):
+                local_routes.append((local, item["ifname"]))
+    return local_routes
 
 
 def resolve_route(host: str, port: int, expected_id: str) -> Route:
@@ -120,27 +133,7 @@ def resolve_route(host: str, port: int, expected_id: str) -> Route:
     if not isinstance(interfaces, list):
         raise SecureTransportError("Cannot identify the Tailscale interface")
 
-    local_routes = []
-    for value in own["TailscaleIPs"]:
-        if not isinstance(value, str):
-            raise SecureTransportError("Tailscale returned an invalid local address")
-        local = _tailnet_address(value)
-        for item in interfaces:
-            if not isinstance(item, dict):
-                raise SecureTransportError("Cannot identify the Tailscale interface")
-            info = item.get("linkinfo")
-            addresses = item.get("addr_info")
-            flags = item.get("flags")
-            if (
-                isinstance(info, dict)
-                and info.get("info_kind") == "tun"
-                and isinstance(item.get("ifname"), str)
-                and isinstance(flags, list)
-                and "UP" in flags
-                and isinstance(addresses, list)
-                and any(isinstance(entry, dict) and entry.get("local") == str(local) for entry in addresses)
-            ):
-                local_routes.append((local, item["ifname"]))
+    local_routes = _local_routes(own["TailscaleIPs"], interfaces)
     try:
         results = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
     except OSError as error:
@@ -163,6 +156,15 @@ class SecureVoiceTransport:
         self.host = host
         self.port = port
         self.central_device_id = central_device_id
+
+    async def _monitor_route(self, route: Route) -> None:
+        while True:
+            await asyncio.sleep(_MONITOR_SECONDS)
+            current = await asyncio.to_thread(
+                resolve_route, self.host, self.port, self.central_device_id
+            )
+            if current != route:
+                raise SecureTransportError("Tailscale route or identity changed")
 
     @asynccontextmanager
     async def connect_once(self) -> AsyncGenerator[tuple[ClientConnection, Route], None]:
@@ -204,17 +206,8 @@ class SecureVoiceTransport:
         while True:
             try:
                 async with self.connect_once() as (websocket, route):
-                    async def monitor() -> None:
-                        while True:
-                            await asyncio.sleep(_MONITOR_SECONDS)
-                            current = await asyncio.to_thread(
-                                resolve_route, self.host, self.port, self.central_device_id
-                            )
-                            if current != route:
-                                raise SecureTransportError("Tailscale route or identity changed")
-
                     handler_task = asyncio.create_task(handler(websocket))
-                    monitor_task = asyncio.create_task(monitor())
+                    monitor_task = asyncio.create_task(self._monitor_route(route))
                     try:
                         done, _ = await asyncio.wait(
                             (handler_task, monitor_task), return_when=asyncio.FIRST_COMPLETED

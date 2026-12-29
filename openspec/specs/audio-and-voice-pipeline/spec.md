@@ -18,15 +18,30 @@ The deployed transcription service SHALL capture user speech through the detecte
 - **THEN** the system reports an explicit audio-device error and does not silently select another device
 
 ### Requirement: Wake-word detection gates speech recognition
-The system SHALL submit a user utterance for recognition only after the configured wake-word adapter signals detection.
+The satellite SHALL submit a user utterance for remote recognition only after the configured local wake-word adapter signals detection.
 
 #### Scenario: Wake word is detected
 - **WHEN** the wake-word adapter signals detection and an utterance is captured
-- **THEN** the pipeline submits that utterance to the speech-recognition adapter
+- **THEN** the pipeline streams the post-wake utterance to the central service for recognition
 
 #### Scenario: No wake word is detected
 - **WHEN** audio is captured without a wake-word detection event
 - **THEN** the pipeline does not submit that audio as a user request
+
+#### Scenario: Wake word is detected during playback
+- **WHEN** the wake-word adapter detects «mina» while the Jabra is playing a response
+- **THEN** the satellite stops the current playback and starts a new voice interaction
+
+### Requirement: Voice capture ends after one second of silence by default
+The satellite SHALL consider post-wake speech complete after one second of detected silence by default, while allowing an explicitly configured silence duration from one to 25 seconds.
+
+#### Scenario: The default silence duration is used
+- **WHEN** the satellite detects speech after the wake word and no silence duration is configured
+- **THEN** it ends the utterance after one second of detected silence
+
+#### Scenario: A silence duration is explicitly configured
+- **WHEN** an operator configures a silence duration between one and 25 seconds
+- **THEN** the satellite ends the utterance after the configured duration of detected silence
 
 ### Requirement: Speech recognition uses Catalan
 The system SHALL request speech recognition for captured user utterances in Catalan (`ca`).
@@ -36,25 +51,25 @@ The system SHALL request speech recognition for captured user utterances in Cata
 - **THEN** the speech-recognition adapter receives the audio and language `ca`
 
 ### Requirement: Spoken responses use Catalan synthesis
-When a spoken-response runtime is configured with a synthesis adapter, the system SHALL send the core's text response to that adapter with Catalan (`ca`) selected. The deployed transcription service does not provide a synthesis adapter.
+The central voice service SHALL synthesize its model response in Catalan (`ca`) using the configured Ona voice.
 
 #### Scenario: Core produces a response
-- **WHEN** the configured spoken-response runtime produces a text response for a voice request
-- **THEN** the speech-synthesis adapter receives that response and language `ca`
+- **WHEN** the model produces text in response to a voice request
+- **THEN** the speech-synthesis adapter receives the response text and language `ca`
 
 #### Scenario: The deployed transcription service processes a request
-- **WHEN** the transcription service submits a recognized request to the text service
-- **THEN** it does not synthesize or play the response
+- **WHEN** the satellite submits captured speech to the central service
+- **THEN** the central service synthesizes the response and sends audio back to that satellite
 
 ### Requirement: Spoken responses play through the configured adapter without blocking
-When a spoken-response runtime is configured with synthesis and playback adapters, the system SHALL queue responses for playback through the configured adapter without blocking the main request-processing flow. No concrete playback adapter is included in the deployed transcription service.
+The satellite SHALL play progressive response audio through the configured Jabra output without blocking wake-word detection or the main request-processing flow.
 
 #### Scenario: Response audio is ready
-- **WHEN** speech synthesis produces audio for a response
-- **THEN** the pipeline plays it through the configured adapter and can continue processing independently of playback completion
+- **WHEN** a response audio chunk is received from the central service
+- **THEN** the satellite plays it in order through the configured Jabra output and continues processing independently of playback completion
 
 ### Requirement: Voice adapter failures are reported
-The system SHALL surface failures from wake-word, speech-recognition, speech-synthesis, or audio-playback adapters instead of silently dropping a voice interaction.
+The system SHALL surface failures from wake-word, audio capture, transport, speech recognition, speech synthesis, or audio playback instead of silently dropping a voice interaction.
 
 #### Scenario: A speech adapter fails
 - **WHEN** a voice adapter reports a failure while processing an interaction
