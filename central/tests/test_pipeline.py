@@ -6,20 +6,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from mina_central import history, ollama, pipeline, stt, tts
+from mina_central import ollama, pipeline, stt, tts
 from mina_central.session import VoiceSession
 
 
 FIRST = "550e8400-e29b-41d4-a716-446655440000"
 SECOND = "550e8400-e29b-41d4-a716-446655440001"
-
-
-class Account:
-    def protect(self, key):
-        return key
-
-    def unprotect(self, protected):
-        return protected
 
 
 def send_utterance(session, identifier=FIRST):
@@ -43,13 +35,10 @@ class Synthesizer:
         yield tts.SpeechChunk(22050, text.encode("utf-16-le"))
 
 
-def test_pipeline_speaks_before_model_finishes_and_saves_shared_history(tmp_path):
+def test_pipeline_speaks_before_model_finishes():
     async def run():
         release = asyncio.Event()
         observed = []
-        store = history.EncryptedHistory(tmp_path / "history", Account())
-        generation = store.snapshot().generation
-        store.append(generation, "Abans", "Resposta anterior")
 
         class Model:
             async def stream(self, messages):
@@ -60,7 +49,7 @@ def test_pipeline_speaks_before_model_finishes_and_saves_shared_history(tmp_path
 
         session = VoiceSession()
         worker = asyncio.create_task(
-            pipeline.VoicePipeline(Recognizer(), Model(), Synthesizer(), store).run(session)
+            pipeline.VoicePipeline(Recognizer(), Model(), Synthesizer()).run(session)
         )
         try:
             send_utterance(session)
@@ -78,15 +67,62 @@ def test_pipeline_speaks_before_model_finishes_and_saves_shared_history(tmp_path
                 "role": "system",
                 "content": (
                     "Respon exclusivament en català, en una o dues frases curtes. "
-                    "No facis llistes ni usis format Markdown."
+                    "No facis llistes ni usis format Markdown, emojis o emoticones."
                 ),
             }
-            assert observed[-3:] == [
-                {"role": "user", "content": "Abans"},
-                {"role": "assistant", "content": "Resposta anterior"},
+            assert observed[1:] == [
                 {"role": "user", "content": "Bon dia"},
             ]
-            assert store.snapshot().turns[-1] == history.Turn("Bon dia", "Hola. Com estàs?")
+        finally:
+            session.close()
+            await asyncio.wait_for(worker, 2)
+
+    asyncio.run(run())
+
+
+def test_pipeline_filters_emoticons_from_streamed_speech():
+    async def run():
+        class Model:
+            async def stream(self, messages):
+                yield "Bon dia "
+                yield "\N{WOMAN}\N{ZERO WIDTH JOINER}"
+                yield "\U0001f4bb! :) "
+                yield "Tot bé \N{REGIONAL INDICATOR SYMBOL LETTER E}"
+                yield "\N{REGIONAL INDICATOR SYMBOL LETTER S}."
+
+        session = VoiceSession()
+        worker = asyncio.create_task(
+            pipeline.VoicePipeline(Recognizer(), Model(), Synthesizer()).run(session)
+        )
+        try:
+            send_utterance(session)
+            frames = []
+            while not frames or not frames[-1].control or frames[-1].control.get("type") != "response.end":
+                frames.append(await asyncio.wait_for(session.next_output(), 2))
+            spoken = "".join(frame.pcm.decode("utf-16-le") for frame in frames if frame.pcm)
+            assert spoken == "Bon dia !  Tot bé ."
+        finally:
+            session.close()
+            await asyncio.wait_for(worker, 2)
+
+    asyncio.run(run())
+
+
+def test_pipeline_reports_response_with_only_emoticons():
+    async def run():
+        class Model:
+            async def stream(self, messages):
+                yield "\N{SMILING FACE WITH SMILING EYES} :)"
+
+        session = VoiceSession()
+        worker = asyncio.create_task(
+            pipeline.VoicePipeline(Recognizer(), Model(), Synthesizer()).run(session)
+        )
+        try:
+            send_utterance(session)
+            frame = await asyncio.wait_for(session.next_output(), 2)
+            assert frame.control["type"] == "interaction.error"
+            assert frame.control["code"] == "tts_error"
         finally:
             session.close()
             await asyncio.wait_for(worker, 2)
@@ -117,10 +153,9 @@ def test_fragmented_audio_reaches_catalan_stt_only_after_input_end(monkeypatch, 
             (model_dir / name).touch()
         monkeypatch.setattr(stt, "WhisperModel", Whisper)
         recognition = stt.CatalanSpeechRecognition(model_dir)
-        store = history.EncryptedHistory(tmp_path / "history", Account())
         session = VoiceSession()
         worker = asyncio.create_task(
-            pipeline.VoicePipeline(recognition, Model(), Synthesizer(), store).run(session)
+            pipeline.VoicePipeline(recognition, Model(), Synthesizer()).run(session)
         )
         try:
             def message(kind, **fields):
@@ -147,7 +182,7 @@ def test_fragmented_audio_reaches_catalan_stt_only_after_input_end(monkeypatch, 
 
 @pytest.mark.parametrize("log_conversation", [False, True])
 def test_pipeline_logs_correlated_phase_durations_without_content_by_default(
-    tmp_path, caplog, log_conversation
+    caplog, log_conversation
 ):
     async def run():
         class PrivateRecognizer:
@@ -161,11 +196,10 @@ def test_pipeline_logs_correlated_phase_durations_without_content_by_default(
                 yield "resposta privada de prova. "
                 yield "Segona frase.\n"
 
-        store = history.EncryptedHistory(tmp_path / "history", Account())
         session = VoiceSession()
         worker = asyncio.create_task(
             pipeline.VoicePipeline(
-                PrivateRecognizer(), Model(), Synthesizer(), store,
+                PrivateRecognizer(), Model(), Synthesizer(),
                 log_conversation=log_conversation,
             ).run(session)
         )
@@ -199,28 +233,28 @@ def test_pipeline_logs_correlated_phase_durations_without_content_by_default(
     assert r"\x00" not in caplog.text
 
 
-def test_erased_turns_are_not_used_for_a_later_interaction(tmp_path):
+def test_each_interaction_has_only_its_current_transcript():
     async def run():
+        prompts = []
+
         class Model:
             async def stream(self, messages):
-                assert messages == [
-                    {"role": "system", "content": pipeline._SYSTEM},
-                    {"role": "user", "content": "Bon dia"},
-                ]
+                prompts.append(messages)
                 yield "Hola."
 
-        store = history.EncryptedHistory(tmp_path / "history", Account())
-        store.append(store.snapshot().generation, "esborrat", "contingut antic")
-        store.erase()
         session = VoiceSession()
         worker = asyncio.create_task(
-            pipeline.VoicePipeline(Recognizer(), Model(), Synthesizer(), store).run(session)
+            pipeline.VoicePipeline(Recognizer(), Model(), Synthesizer()).run(session)
         )
         try:
-            send_utterance(session)
-            for _ in range(3):
-                await asyncio.wait_for(session.next_output(), 2)
-            assert store.snapshot().turns == (history.Turn("Bon dia", "Hola."),)
+            for identifier in (FIRST, SECOND):
+                send_utterance(session, identifier)
+                for _ in range(3):
+                    await asyncio.wait_for(session.next_output(), 2)
+            assert prompts == [[
+                {"role": "system", "content": pipeline._SYSTEM},
+                {"role": "user", "content": "Bon dia"},
+            ]] * 2
         finally:
             session.close()
             await asyncio.wait_for(worker, 2)
@@ -232,7 +266,7 @@ def test_erased_turns_are_not_used_for_a_later_interaction(tmp_path):
     ("failure", "code"),
     [("stt", "stt_error"), ("model", "model_error"), ("tts", "tts_error")],
 )
-def test_pipeline_reports_failure_without_saving_or_logging_content(tmp_path, failure, code, caplog):
+def test_pipeline_reports_failure_without_logging_content(failure, code, caplog):
     async def run():
         class RecognizerWithFailure:
             def transcribe(self, pcm):
@@ -251,17 +285,15 @@ def test_pipeline_reports_failure_without_saving_or_logging_content(tmp_path, fa
                 raise tts.SpeechSynthesisError("private")
                 yield
 
-        store = history.EncryptedHistory(tmp_path / "history", Account())
         session = VoiceSession()
         worker = asyncio.create_task(pipeline.VoicePipeline(
-            RecognizerWithFailure(), Model(), SynthesizerWithFailure(), store
+            RecognizerWithFailure(), Model(), SynthesizerWithFailure()
         ).run(session))
         try:
             send_utterance(session)
             frame = await asyncio.wait_for(session.next_output(), 2)
             assert frame.control["type"] == "interaction.error"
             assert frame.control["code"] == code
-            assert store.snapshot().turns == ()
             assert "privada" not in caplog.text
         finally:
             session.close()
@@ -270,7 +302,7 @@ def test_pipeline_reports_failure_without_saving_or_logging_content(tmp_path, fa
     asyncio.run(run())
 
 
-def test_cancelled_slow_recognition_cannot_emit_old_response(tmp_path):
+def test_cancelled_slow_recognition_cannot_emit_old_response():
     async def run():
         entered = threading.Event()
         release = threading.Event()
@@ -291,10 +323,9 @@ def test_cancelled_slow_recognition_cannot_emit_old_response(tmp_path):
                 assert messages[-1]["content"] == "new"
                 yield "Nova resposta."
 
-        store = history.EncryptedHistory(tmp_path / "history", Account())
         session = VoiceSession()
         worker = asyncio.create_task(
-            pipeline.VoicePipeline(SlowRecognizer(), Model(), Synthesizer(), store).run(session)
+            pipeline.VoicePipeline(SlowRecognizer(), Model(), Synthesizer()).run(session)
         )
         try:
             send_utterance(session)
@@ -307,7 +338,6 @@ def test_cancelled_slow_recognition_cannot_emit_old_response(tmp_path):
             frames = [await asyncio.wait_for(session.next_output(), 2) for _ in range(3)]
             assert all(frame.control["interaction_id"] == SECOND for frame in frames)
             assert frames[-1].control["type"] == "response.end"
-            assert store.snapshot().turns == (history.Turn("new", "Nova resposta."),)
         finally:
             release.set()
             session.close()
@@ -317,7 +347,7 @@ def test_cancelled_slow_recognition_cannot_emit_old_response(tmp_path):
 
 
 @pytest.mark.parametrize("stage", ["model", "tts"])
-def test_cancelled_generation_or_synthesis_cannot_leak_late_audio(tmp_path, stage):
+def test_cancelled_generation_or_synthesis_cannot_leak_late_audio(stage):
     async def run():
         entered = threading.Event()
         release = threading.Event()
@@ -352,10 +382,9 @@ def test_cancelled_generation_or_synthesis_cannot_leak_late_audio(tmp_path, stag
                 else:
                     yield tts.SpeechChunk(22050, b"\x02\x00")
 
-        store = history.EncryptedHistory(tmp_path / "history", Account())
         session = VoiceSession()
         worker = asyncio.create_task(pipeline.VoicePipeline(
-            RecognizerWithDifferentText(), Model(), SlowSynthesis(), store
+            RecognizerWithDifferentText(), Model(), SlowSynthesis()
         ).run(session))
         try:
             send_utterance(session)
@@ -371,7 +400,6 @@ def test_cancelled_generation_or_synthesis_cannot_leak_late_audio(tmp_path, stag
             assert all(frame.control["interaction_id"] == SECOND for frame in frames)
             assert frames[1].pcm == b"\x02\x00"
             assert frames[-1].control["type"] == "response.end"
-            assert store.snapshot().turns == (history.Turn("second", "Resposta."),)
         finally:
             release.set()
             session.close()

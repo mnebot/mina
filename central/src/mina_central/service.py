@@ -10,7 +10,6 @@ from typing import Sequence
 
 from mina_central import preflight, tailscale
 from mina_central.authorization import AuthorizationConfigError
-from mina_central.history import EncryptedHistory, HistoryError
 from mina_central.listener import (
     serve_lan_benchmark,
     serve_voice,
@@ -42,7 +41,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--authorized-devices", type=Path, default=Path(r"C:\mina\authorized-devices.json")
     )
-    parser.add_argument("--history", type=Path, default=Path(r"C:\mina\history.enc"))
     parser.add_argument(
         "--no-thinking", action="store_true",
         help="Disable Ollama thinking for compatible models",
@@ -85,8 +83,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if not lan_benchmark and arguments.address is None:
             arguments.address = tailscale.local_ipv4_address()
-        history = EncryptedHistory(arguments.history)
-        history.snapshot()
         recognition = CatalanSpeechRecognition(Path(os.environ["MINA_STT_MODEL_DIR"]))
         synthesis = CatalanSpeechSynthesis(Path(os.environ["MINA_PIPER_MODEL"]))
         model = LocalOllama(
@@ -94,7 +90,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             disable_thinking=arguments.no_thinking,
         )
         pipeline = VoicePipeline(
-            recognition, model, synthesis, history,
+            recognition, model, synthesis,
             log_conversation=arguments.log_conversation,
         )
         handler = partial(handle_voice_connection, pipeline=pipeline)
@@ -113,7 +109,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         _LOG.error("Central voice service failed: %s", error)
         return 1
     except (
-        AuthorizationConfigError, HistoryError, SpeechRecognitionError, SpeechSynthesisError,
+        AuthorizationConfigError, SpeechRecognitionError, SpeechSynthesisError,
         OSError, ValueError,
     ) as error:
         _LOG.error("Central voice service failed (%s)", type(error).__name__)

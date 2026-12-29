@@ -57,7 +57,9 @@ def test_service_fails_closed_when_local_address_cannot_be_detected(monkeypatch,
         raise tailscale.TailscaleError("No active local Tailscale address is available")
 
     monkeypatch.setattr(service.tailscale, "local_ipv4_address", fail)
-    monkeypatch.setattr(service, "EncryptedHistory", lambda path: pytest.fail("Unexpected setup"))
+    monkeypatch.setattr(
+        service, "CatalanSpeechRecognition", lambda path: pytest.fail("Unexpected setup")
+    )
     assert service.main([]) == 1
     assert "No active local Tailscale address is available" in caplog.text
 
@@ -83,20 +85,12 @@ def test_service_wires_local_models_and_selected_listener(
         lambda env, **kwargs: prerequisite_calls.update(kwargs) or [],
     )
 
-    class History:
-        def __init__(self, path):
-            calls["history"] = path
-
-        def snapshot(self):
-            calls["unlocked"] = True
-
     async def serve(address, port, allowlist, handler):
         calls["listener"] = (address, port, allowlist, handler)
 
     async def serve_lan(address, port, handler):
         calls["lan_listener"] = (address, port, handler)
 
-    monkeypatch.setattr(service, "EncryptedHistory", History)
     monkeypatch.setattr(service, "CatalanSpeechRecognition", lambda path: ("stt", path))
     monkeypatch.setattr(service, "CatalanSpeechSynthesis", lambda path: ("tts", path))
     monkeypatch.setattr(
@@ -114,13 +108,11 @@ def test_service_wires_local_models_and_selected_listener(
 
     monkeypatch.setattr(service.tailscale, "local_ipv4_address", detect_address)
     arguments = [] if use_defaults else [
-        *mode_arguments, "--address", address, "--port", "9876", "--history", "history.enc",
+        *mode_arguments, "--address", address, "--port", "9876",
         "--authorized-devices", "devices.json", "--firewall-confirmed",
     ]
     assert service.main(arguments) == 0
-    assert calls["unlocked"]
     assert ("detected" in calls) is use_defaults
-    assert calls["history"] == (Path(r"C:\mina\history.enc") if use_defaults else Path("history.enc"))
     assert prerequisite_calls == {"require_tailscale": require_tailscale}
     if require_tailscale:
         selected_address, port, allowlist, handler = calls["listener"]
@@ -141,23 +133,15 @@ def test_service_passes_diagnostic_and_no_thinking_options(monkeypatch, caplog):
     monkeypatch.setenv("MINA_STT_MODEL_DIR", "whisper")
     monkeypatch.setenv("MINA_PIPER_MODEL", "ona.onnx")
 
-    class History:
-        def __init__(self, path):
-            pass
-
-        def snapshot(self):
-            pass
-
     async def serve(address, port, allowlist, handler):
         assert handler.keywords["pipeline"] is True
 
-    monkeypatch.setattr(service, "EncryptedHistory", History)
     monkeypatch.setattr(service, "CatalanSpeechRecognition", lambda path: None)
     monkeypatch.setattr(service, "CatalanSpeechSynthesis", lambda path: None)
     monkeypatch.setattr(service, "LocalOllama", lambda model, *, disable_thinking: disable_thinking)
     monkeypatch.setattr(
         service, "VoicePipeline",
-        lambda stt, model, tts, history, *, log_conversation: model and log_conversation,
+        lambda stt, model, tts, *, log_conversation: model and log_conversation,
     )
     monkeypatch.setattr(service, "serve_voice", serve)
     assert service.main([

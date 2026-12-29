@@ -5,22 +5,14 @@ import logging
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 
-from mina_central import history, listener, pipeline, tts
+from mina_central import listener, pipeline, tts
 from mina_central.voice_connection import handle_voice_connection
 
 
 ID = "550e8400-e29b-41d4-a716-446655440000"
 
 
-class Account:
-    def protect(self, key):
-        return key
-
-    def unprotect(self, protected):
-        return protected
-
-
-def test_simulated_websocket_voice_conversation_and_privacy(tmp_path, caplog):
+def test_simulated_websocket_voice_conversation_and_privacy(caplog):
     caplog.set_level(logging.DEBUG, logger="mina_central.voice_transport")
 
     async def run():
@@ -38,8 +30,7 @@ def test_simulated_websocket_voice_conversation_and_privacy(tmp_path, caplog):
             def synthesize(self, text):
                 yield tts.SpeechChunk(22050, b"\x03\x04")
 
-        store = history.EncryptedHistory(tmp_path / "history", Account())
-        voice = pipeline.VoicePipeline(Recognition(), Model(), Synthesis(), store)
+        voice = pipeline.VoicePipeline(Recognition(), Model(), Synthesis())
 
         async def handler(connection):
             await handle_voice_connection(connection, voice)
@@ -62,7 +53,6 @@ def test_simulated_websocket_voice_conversation_and_privacy(tmp_path, caplog):
                 assert json.loads(await asyncio.wait_for(client.recv(), 2))["type"] == "audio.chunk"
                 assert await asyncio.wait_for(client.recv(), 2) == b"\x03\x04"
                 assert json.loads(await asyncio.wait_for(client.recv(), 2))["type"] == "response.end"
-        assert store.snapshot().turns == (history.Turn("pregunta privada", "resposta privada."),)
 
     asyncio.run(run())
     assert "pregunta privada" not in caplog.text

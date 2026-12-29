@@ -8,7 +8,8 @@ import re
 import time
 from typing import TypeVar
 
-from mina_central.history import EncryptedHistory, HistoryError
+import emoji
+
 from mina_central.ollama import LocalOllama, OllamaError
 from mina_central.session import (
     InteractionCancelled,
@@ -24,13 +25,18 @@ from mina_central.tts import CatalanSpeechSynthesis, SpeechChunk, SpeechSynthesi
 _LOG = logging.getLogger(__name__)
 _SYSTEM = (
     "Respon exclusivament en català, en una o dues frases curtes. "
-    "No facis llistes ni usis format Markdown."
+    "No facis llistes ni usis format Markdown, emojis o emoticones."
 )
 _MAX_CONTEXT = 16000
 _MAX_RESPONSE = 16000
 _SEGMENT_LIMIT = 400
 _SENTENCE = re.compile(r"[.!?;](?:\s+|$)|\n")
+_EMOTICON = re.compile(r"(?<!\w)[:;=8][-^']?[)(/DPp](?!\w)")
 _T = TypeVar("_T")
+
+
+def _without_emoticons(text: str) -> str:
+    return _EMOTICON.sub("", emoji.replace_emoji(text, replace=""))
 
 
 def _ready_segment(text: str, *, final: bool = False) -> tuple[str, str] | None:
@@ -55,7 +61,7 @@ async def _in_thread(function: Callable[[], _T]) -> _T:
     except asyncio.CancelledError:
         try:
             await task
-        except (SpeechRecognitionError, SpeechSynthesisError, HistoryError, OSError, RuntimeError):
+        except (SpeechRecognitionError, SpeechSynthesisError, OSError, RuntimeError):
             _LOG.warning("A cancelled voice operation failed")
         raise
 
@@ -66,14 +72,12 @@ class VoicePipeline:
         recognition: CatalanSpeechRecognition,
         model: LocalOllama,
         synthesis: CatalanSpeechSynthesis,
-        history: EncryptedHistory,
         *,
         log_conversation: bool = False,
     ) -> None:
         self._recognition = recognition
         self._model = model
         self._synthesis = synthesis
-        self._history = history
         self._log_conversation = log_conversation
         self._stt_lock = asyncio.Lock()
         self._tts_lock = asyncio.Lock()
@@ -111,16 +115,13 @@ class VoicePipeline:
         )
         if self._log_conversation:
             _LOG.info("Voice input interaction_id=%s text=%r", utterance.interaction_id, transcript)
-        snapshot = await _in_thread(self._history.snapshot)
-        available = _MAX_CONTEXT - len(_SYSTEM) - len(transcript)
-        if available < 0:
+        if len(_SYSTEM) + len(transcript) > _MAX_CONTEXT:
             raise OllamaError("Recognized text exceeds the context limit")
         messages = [
             {"role": "system", "content": _SYSTEM},
-            *snapshot.context(max_chars=available),
             {"role": "user", "content": transcript},
         ]
-        response = ""
+        response_length = 0
         pending = ""
         started = False
         model_began = time.monotonic()
@@ -134,12 +135,15 @@ class VoicePipeline:
                     time.monotonic() - model_began,
                 )
                 first_fragment = False
-            response += fragment
-            if len(response) > _MAX_RESPONSE:
+            response_length += len(fragment)
+            if response_length > _MAX_RESPONSE:
                 raise OllamaError("Model response exceeds the limit")
             pending += fragment
             while (segment := _ready_segment(pending)) is not None:
                 text, pending = segment
+                text = _without_emoticons(text)
+                if not text.strip():
+                    continue
                 if first_segment:
                     _LOG.info(
                         "Voice first synthesizable segment interaction_id=%s duration=%.3f",
@@ -150,6 +154,9 @@ class VoicePipeline:
                 started = await self._speak(session, utterance.interaction_id, text, started)
         while (segment := _ready_segment(pending, final=True)) is not None:
             text, pending = segment
+            text = _without_emoticons(text)
+            if not text.strip():
+                continue
             if first_segment:
                 _LOG.info(
                     "Voice first synthesizable segment interaction_id=%s duration=%.3f",
@@ -158,11 +165,10 @@ class VoicePipeline:
                 )
                 first_segment = False
             started = await self._speak(session, utterance.interaction_id, text, started)
-        if not started or not response.strip():
+        if not started:
             raise SpeechSynthesisError("Model returned no synthesizable speech")
         if utterance.cancelled.is_set():
             raise InteractionCancelled()
-        await _in_thread(partial(self._history.append, snapshot.generation, transcript, response))
         await session.finish_output(utterance.interaction_id)
 
     async def _execute(self, session: VoiceSession, utterance: Utterance) -> None:
@@ -175,8 +181,6 @@ class VoicePipeline:
             code = "model_error"
         except SpeechSynthesisError:
             code = "tts_error"
-        except HistoryError:
-            code = "internal_error"
         except (InteractionCancelled, SessionClosed):
             return
         except SessionFault:

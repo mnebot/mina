@@ -13,11 +13,9 @@ from mina_central import tailscale
 def _check_imports() -> list[str]:
     errors = []
     modules = (
-        "cryptography", "faster_whisper", "filelock", "piper_tts", "websockets",
+        "emoji", "faster_whisper", "piper_tts", "websockets",
         "jsonschema", "httpx", "soxr",
     )
-    if sys.platform == "win32":
-        modules += ("win32crypt",)
     for module in modules:
         try:
             importlib.import_module(module)

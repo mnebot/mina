@@ -1,7 +1,7 @@
 # Controlador central
 
 La central Windows ofereix un servei de veu amb Whisper local, Ollama local i
-Piper, i emmagatzema l'historial compartit xifrat. El flux s'ha provat amb
+Piper, sense historial de conversa. El flux s'ha provat amb
 components simulats; les proves físiques i les restriccions reals de xarxa
 encara estan pendents.
 
@@ -31,33 +31,12 @@ Substituïu el fitxer de manera atòmica per evitar lectures parcials. Si falta 
 és invàlid, el listener s'atura i tanca les connexions. Les comprovacions s'han
 provat en simulació: encara cal validar el tallafoc i l'aïllament reals.
 
-## Historial
+## Privacitat de les converses
 
-El component d'historial xifra els torns i protegeix la clau amb DPAPI del
-compte Windows que executa el servei de veu.
-Executeu les operacions amb el mateix compte del servei i restringiu
-l'accés al directori a aquest compte i als administradors. El context serà
-compartit: qualsevol persona amb accés a Mina pot obtenir informació de
-converses anteriors. El xifrat no protegeix el text mentre el servei l'utilitza
-ni substitueix els permisos del sistema. Les polítiques de registre i retenció
-d'Ollama, Windows, altres eines i versions anteriors són independents: cal
-revisar i, si escau, netejar els seus registres per separat.
-
-Després d'instal·lar les dependències, des d'una consola del compte del servei:
-
-```powershell
-.\.venv\Scripts\mina-central-history.exe --history C:\mina\history.enc export D:\mina-backup.enc
-.\.venv\Scripts\mina-central-history.exe --history C:\mina\history.enc restore D:\mina-backup.enc
-.\.venv\Scripts\mina-central-history.exe --history C:\mina\history.enc erase
-```
-
-La frase de recuperació s'introdueix de manera oculta, no com a argument. Useu
-una frase llarga i deseu-la separadament de la còpia, fora del PC. La restauració
-verifica la còpia abans de substituir l'historial i protegeix la clau per al
-compte actual. Perdre la frase juntament amb l'accés al compte o a la clau pot
-fer l'historial irrecuperable. L'esborrament afecta l'historial actiu; cal
-eliminar separadament les còpies externes i no garanteix esborrament forense
-del disc ni de les seves còpies.
+Cada intervenció s'envia al model sense converses anteriors. La central no
+crea ni modifica fitxers d'historial; els fitxers i les còpies de versions
+anteriors no s'eliminen automàticament. Les polítiques de registre i retenció
+d'Ollama, Windows, altres eines i versions anteriors són independents.
 
 ## Preparació
 
@@ -110,8 +89,11 @@ del model; el comportament depèn de la compatibilitat de la versió d'Ollama i
 del model.
 
 La central demana al model respostes en català d'una o dues frases curtes,
-sense llistes ni Markdown. El model pot no seguir aquestes instruccions en
-tots els casos.
+sense llistes, Markdown ni emoticones. També filtra els emojis i les emoticones
+de text habituals abans de sintetitzar la resposta. El model pot no
+seguir les altres instruccions en tots els casos. Després d'actualitzar el codi,
+executa `.\.venv\Scripts\python.exe -m pip install -e .` des de `central`
+per instal·lar les dependències noves i reinicia la central.
 
 La comprovació informa de prerequisits absents amb codi de sortida
 no zero i només consulta `/api/tags` a Ollama local: no inicia inferència.
@@ -171,17 +153,16 @@ actualitzacions i possibles renovacions d'autenticació de Tailscale.
    invalidar la restricció desitjada. Comproveu l'accés autoritzat pel túnel
    i la denegació tant d'un dispositiu no autoritzat com de la LAN directa,
    incloent-hi intents que utilitzin l'adreça Tailscale com a destinació.
-3. Configureu el fitxer JSON d'autorització i els permisos del directori de
-   l'historial. Amb les variables de models de l'apartat anterior i des del
-   compte Windows que protegirà l'historial, inicieu:
+3. Configureu el fitxer JSON d'autorització. Amb les variables de models de
+   l'apartat anterior, inicieu:
 
    ```powershell
    .\.venv\Scripts\mina-central-voice.exe
    ```
 
 La central detecta la seva IPv4 de Tailscale i utilitza el port `8765`,
-`C:\mina\authorized-devices.json` i `C:\mina\history.enc`. Es poden substituir
-amb `--address`, `--port`, `--authorized-devices` i `--history`. Si no pot
+`C:\mina\authorized-devices.json`. Es poden substituir
+amb `--address`, `--port` i `--authorized-devices`. Si no pot
 determinar una única IPv4 activa de Tailscale, la central no arrenca.
 
 El programa **no configura ni verifica** el tallafoc o la política Tailscale:
@@ -209,8 +190,7 @@ el central amb la IP privada configurada a la interfície de proves:
 
 ```powershell
 .\.venv\Scripts\mina-central-voice.exe `
-  --mode lan-benchmark --address 192.168.50.1 --port 8765 `
-  --history C:\mina\history.enc
+  --mode lan-benchmark --address 192.168.50.1 --port 8765
 ```
 
 El mode exigeix una IP literal d'una xarxa privada (10/8, 172.16/12, 192.168/16
@@ -230,9 +210,7 @@ Per executar les proves des d'aquest directori:
 
 ## Dependències i llicències
 
-- [cryptography 51.0.1](https://pypi.org/project/cryptography/51.0.1/):
-  Apache-2.0 o BSD-3-Clause; [filelock 4.7.0](https://pypi.org/project/filelock/4.7.0/):
-  MIT; [pywin32 312](https://pypi.org/project/pywin32/312/): PSF.
+- [emoji 2.15.0](https://pypi.org/project/emoji/2.15.0/): BSD-3-Clause.
 - [faster-whisper 1.2.1](https://pypi.org/project/faster-whisper/1.2.1/):
   MIT. El model Whisper descarregat té la seva pròpia llicència.
 - [Piper 1.9.2](https://pypi.org/project/piper-tts/1.9.2/):

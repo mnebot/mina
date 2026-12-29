@@ -32,6 +32,17 @@ The satellite SHALL submit a user utterance for remote recognition only after th
 - **WHEN** the wake-word adapter detects «mina» while the Jabra is playing a response
 - **THEN** the satellite stops the current playback and starts a new voice interaction
 
+### Requirement: Voice capture ends after one second of silence by default
+The satellite SHALL consider post-wake speech complete after one second of detected silence by default, while allowing an explicitly configured silence duration from one to 25 seconds.
+
+#### Scenario: The default silence duration is used
+- **WHEN** the satellite detects speech after the wake word and no silence duration is configured
+- **THEN** it ends the utterance after one second of detected silence
+
+#### Scenario: A silence duration is explicitly configured
+- **WHEN** an operator configures a silence duration between one and 25 seconds
+- **THEN** the satellite ends the utterance after the configured duration of detected silence
+
 ### Requirement: Speech recognition uses Catalan
 The system SHALL request speech recognition for captured user utterances in Catalan (`ca`).
 
