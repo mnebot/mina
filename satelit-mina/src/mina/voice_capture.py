@@ -54,10 +54,7 @@ class PostWakeCapture:
         if len(frame) != WAKE_WORD_FRAME_SAMPLES * SAMPLE_WIDTH:
             raise VoiceCaptureError("Invalid microphone PCM frame")
         if not self._capturing:
-            if not self._wake_word.is_detected(frame):
-                return []
-            self._capturing = True
-            return [CaptureEvent("start")]
+            return self._detect_wake(frame)
 
         result = bytearray()
         finished = False
@@ -80,3 +77,9 @@ class PostWakeCapture:
             events.append(CaptureEvent("end" if self._speech else "empty"))
             self.reset()
         return events
+
+    def _detect_wake(self, frame: bytes) -> list[CaptureEvent]:
+        if not self._wake_word.is_detected(frame):
+            return []
+        self._capturing = True
+        return [CaptureEvent("start")]

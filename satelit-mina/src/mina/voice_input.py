@@ -24,12 +24,7 @@ from mina.wakeword import OpenWakeWordDetector
 logger = logging.getLogger(__name__)
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s.%(msecs)03d %(levelname)s %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S",
-    )
+def _parse_arguments(argv: Optional[Sequence[str]]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="mina-voice-input")
     parser.add_argument(
         "--audio-device", default=os.environ.get("MINA_AUDIO_DEVICE_NAME", "Jabra SPEAK 510")
@@ -57,6 +52,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
     if arguments.central_host is None:
         arguments.central_host = os.environ.get("MINA_CENTRAL_HOST")
+    _validate_arguments(parser, arguments)
+    return arguments
+
+
+def _validate_arguments(parser: argparse.ArgumentParser, arguments: argparse.Namespace) -> None:
     if arguments.wake_word_model is None:
         parser.error("set --wake-word-model or MINA_WAKE_WORD_MODEL_PATH")
     if not arguments.central_host or arguments.central_host != arguments.central_host.strip():
@@ -76,6 +76,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             parser.error(str(error))
     if not 1 <= arguments.silence_seconds <= 25:
         parser.error("silence duration must be between 1 and 25 seconds")
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s.%(msecs)03d %(levelname)s %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
+    arguments = _parse_arguments(argv)
+    lan_benchmark = arguments.transport_mode == "lan-benchmark"
     if lan_benchmark:
         logger.warning(
             "LAN benchmark mode is unencrypted and unauthenticated; use only on an isolated test network"

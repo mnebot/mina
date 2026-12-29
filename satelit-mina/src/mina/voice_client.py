@@ -16,6 +16,7 @@ from mina.voice_capture import CaptureEvent, PostWakeCapture
 
 _LOG = logging.getLogger(__name__)
 _INTERACTION_ERROR = "interaction.error"
+_AUDIO_CHUNK = "audio.chunk"
 _ERROR_CODES = {
     "invalid_message", "audio_error", "stt_error", "model_error", "tts_error",
     "overloaded", "internal_error",
@@ -81,7 +82,7 @@ def _control(value: str) -> dict[str, object]:
                 and _integer(message["channels"], 1, 1)
                 and message["encoding"] == "pcm_s16le"
             )
-        elif kind == "audio.chunk":
+        elif kind == _AUDIO_CHUNK:
             valid = (
                 set(message) == header | {"stream", "sequence", "byte_length"}
                 and message["stream"] == "output"
@@ -197,7 +198,7 @@ class SatelliteVoiceClient:
             return False
         if event.kind == "audio":
             await self._send(
-                connection, "audio.chunk", self._current, event.pcm,
+                connection, _AUDIO_CHUNK, self._current, event.pcm,
                 stream="input", sequence=self._input_sequence, byte_length=len(event.pcm),
             )
             self._input_sequence += 1
@@ -268,7 +269,7 @@ class SatelliteVoiceClient:
         self, connection: ClientConnection, identifier: str, control: dict[str, object]
     ) -> None:
         kind = control["type"]
-        if kind == "audio.chunk":
+        if kind == _AUDIO_CHUNK:
             await self._receive_chunk(connection, identifier, control)
         elif identifier != self._current:
             return

@@ -87,27 +87,11 @@ def _central_matches(address: str, expected_id: str) -> bool:
     return False
 
 
-def resolve_route(host: str, port: int, expected_id: str) -> Route:
-    if (
-        not host
-        or not expected_id
-        or expected_id != expected_id.strip()
-        or isinstance(port, bool)
-        or not 1 <= port <= 65535
-    ):
-        raise SecureTransportError("Central endpoint and device ID must be configured")
-    status = _command_json("tailscale", "status", "--json")
-    if not isinstance(status, dict) or status.get("BackendState") != "Running":
-        raise SecureTransportError("Tailscale is unavailable")
-    own = status.get("Self")
-    if not isinstance(own, dict) or not isinstance(own.get("TailscaleIPs"), list):
-        raise SecureTransportError("Tailscale did not provide local device addresses")
-    interfaces = _command_json("ip", "-j", "-d", "address", "show")
-    if not isinstance(interfaces, list):
-        raise SecureTransportError("Cannot identify the Tailscale interface")
-
+def _local_routes(
+    own_addresses: list[object], interfaces: list[object]
+) -> list[tuple[ipaddress.IPv4Address | ipaddress.IPv6Address, str]]:
     local_routes = []
-    for value in own["TailscaleIPs"]:
+    for value in own_addresses:
         if not isinstance(value, str):
             raise SecureTransportError("Tailscale returned an invalid local address")
         local = _tailnet_address(value)
@@ -127,6 +111,29 @@ def resolve_route(host: str, port: int, expected_id: str) -> Route:
                 and any(isinstance(entry, dict) and entry.get("local") == str(local) for entry in addresses)
             ):
                 local_routes.append((local, item["ifname"]))
+    return local_routes
+
+
+def resolve_route(host: str, port: int, expected_id: str) -> Route:
+    if (
+        not host
+        or not expected_id
+        or expected_id != expected_id.strip()
+        or isinstance(port, bool)
+        or not 1 <= port <= 65535
+    ):
+        raise SecureTransportError("Central endpoint and device ID must be configured")
+    status = _command_json("tailscale", "status", "--json")
+    if not isinstance(status, dict) or status.get("BackendState") != "Running":
+        raise SecureTransportError("Tailscale is unavailable")
+    own = status.get("Self")
+    if not isinstance(own, dict) or not isinstance(own.get("TailscaleIPs"), list):
+        raise SecureTransportError("Tailscale did not provide local device addresses")
+    interfaces = _command_json("ip", "-j", "-d", "address", "show")
+    if not isinstance(interfaces, list):
+        raise SecureTransportError("Cannot identify the Tailscale interface")
+
+    local_routes = _local_routes(own["TailscaleIPs"], interfaces)
     try:
         results = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
     except OSError as error:
@@ -149,6 +156,15 @@ class SecureVoiceTransport:
         self.host = host
         self.port = port
         self.central_device_id = central_device_id
+
+    async def _monitor_route(self, route: Route) -> None:
+        while True:
+            await asyncio.sleep(_MONITOR_SECONDS)
+            current = await asyncio.to_thread(
+                resolve_route, self.host, self.port, self.central_device_id
+            )
+            if current != route:
+                raise SecureTransportError("Tailscale route or identity changed")
 
     @asynccontextmanager
     async def connect_once(self) -> AsyncGenerator[tuple[ClientConnection, Route], None]:
@@ -190,17 +206,8 @@ class SecureVoiceTransport:
         while True:
             try:
                 async with self.connect_once() as (websocket, route):
-                    async def monitor() -> None:
-                        while True:
-                            await asyncio.sleep(_MONITOR_SECONDS)
-                            current = await asyncio.to_thread(
-                                resolve_route, self.host, self.port, self.central_device_id
-                            )
-                            if current != route:
-                                raise SecureTransportError("Tailscale route or identity changed")
-
                     handler_task = asyncio.create_task(handler(websocket))
-                    monitor_task = asyncio.create_task(monitor())
+                    monitor_task = asyncio.create_task(self._monitor_route(route))
                     try:
                         done, _ = await asyncio.wait(
                             (handler_task, monitor_task), return_when=asyncio.FIRST_COMPLETED
