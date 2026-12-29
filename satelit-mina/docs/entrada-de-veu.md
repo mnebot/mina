@@ -28,6 +28,11 @@ poden conservar paquets o models antics; no s'eliminen automàticament.
 En Python 3.13 ARM64 el bootstrap instal·la openWakeWord sense la dependència
 `tflite-runtime`, que el backend ONNX no utilitza.
 
+La pantalla GC9A01 és opcional i està desactivada per defecte. Consulta la
+[guia de pantalla](./pantalla-gc9a01.md) per al cablejat, l'activació, els
+permisos i la desactivació. La integració completa encara requereix proves
+físiques amb la veu i el Jabra.
+
 ## Configuració
 
 Instal·la primer les versions actualitzades de la unitat i del bootstrap
