@@ -34,30 +34,37 @@ def _speaking_frames(level):
     return [renderer.render(DisplayState.SPEAKING, level, step / 24) for step in range(72)]
 
 
-def _ring_peaks(frame):
-    blues = [frame.getpixel((x, 120))[2] for x in range(135, 210)]
-    return [
-        15 + index for index in range(4, len(blues) - 4)
-        if blues[index] == max(blues[index - 4:index + 5])
-        and blues[index] > min(blues[index - 4], blues[index + 4]) + 12
+def _point_radius(frame):
+    return sum(frame.getpixel((x, 120))[2] > 170 for x in range(120, 240))
+
+
+@pytest.mark.parametrize("level", [0, 0.1, 1])
+def test_speaking_is_a_single_soft_point_without_rings(level):
+    for frame in _speaking_frames(level)[::6]:
+        blues = [frame.getpixel((x, 120))[2] for x in range(120, 220)]
+        assert blues[0] > 170
+        assert all(outer <= inner + 2 for inner, outer in zip(blues, blues[1:]))
+        assert max(inner - outer for inner, outer in zip(blues, blues[1:])) < 25
+
+
+def test_speaking_point_widens_with_speech_and_keeps_breathing_in_silence():
+    quiet = [_point_radius(frame) for frame in _speaking_frames(0)[24:]]
+    speech = [_point_radius(frame) for frame in _speaking_frames(0.1)[24:]]
+
+    assert max(quiet) - min(quiet) >= 4
+    assert min(speech) >= 1.4 * max(quiet)
+    assert max(_point_radius(frame) for frame in _speaking_frames(1)) <= 84
+
+
+def test_speaking_point_changes_size_gently_when_speech_starts_and_stops():
+    renderer = VoiceLensRenderer()
+    radii = [
+        _point_radius(renderer.render(DisplayState.SPEAKING, (step // 6) % 2, step / 24))
+        for step in range(72)
     ]
 
-
-def test_speaking_rings_travel_outwards_and_remain_recognizable_in_silence():
-    frames = _speaking_frames(0)
-    difference = ImageChops.difference(frames[24], frames[30]).convert("L")
-
-    assert sum(difference.histogram()[40:]) > 1500
-    for frame in frames[24::6]:
-        assert _ring_peaks(frame)
-
-
-def test_ordinary_speech_levels_make_the_rings_reach_much_further():
-    quiet = max(max(_ring_peaks(frame), default=0) for frame in _speaking_frames(0)[24:])
-    speech = max(max(_ring_peaks(frame), default=0) for frame in _speaking_frames(0.1)[24:])
-
-    assert speech >= quiet + 10
-    assert max(max(_ring_peaks(frame), default=0) for frame in _speaking_frames(1)) <= 84
+    assert max(radii) - min(radii) >= 15
+    assert max(abs(left - right) for left, right in zip(radii, radii[1:])) <= 10
 
 
 def test_speaking_settles_after_loud_output():

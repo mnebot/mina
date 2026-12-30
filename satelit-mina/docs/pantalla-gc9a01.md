@@ -5,9 +5,9 @@ i reproducció; indica errors o desconnexió en ambre. La veu continua si la
 pantalla està desactivada o falla. No s'envien àudio ni text a la pantalla.
 
 En processar una petició, tres punts de llum orbiten dins la lent. En
-reproduir una resposta, tres anells concèntrics surten del centre cap enfora;
-amb el volum creixen, s'engruixeixen i s'il·luminen, i continuen movent-se
-durant les pauses. Les transicions són suaus.
+reproduir una resposta, un punt central de vores suaus s'eixampla amb el volum
+i es tanca durant les pauses, on continua respirant lleument. Les transicions
+són suaus.
 
 ## Connexions
 

@@ -26,3 +26,5 @@
 
 - [x] 3.1 Fer viatjar els anells cap enfora i amplificar la reacció a la veu;
   verificar amb proves el moviment, l'abast amb nivells habituals i el límit.
+- [x] 3.2 Substituir els anells per un punt central suau que s'eixampla i es
+  tanca amb la veu; verificar amb proves la forma, la suavitat i el límit.

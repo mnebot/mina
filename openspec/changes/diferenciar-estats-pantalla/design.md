@@ -27,13 +27,11 @@ processament de veu. Vegeu [la proposta](./proposal.md) per a la motivació.
 
 En pensar, dibuixar diversos punts difusos que orbitin de manera evident i
 suau dins la lent. No representar un percentatge ni una roda de càrrega
-convencional. En parlar, dibuixar anells concèntrics que viatgin del centre cap
-enfora i es modulin amb el nivell de sortida. El moviment no depèn del volum,
-perquè la primera versió, amb anells fixos, gairebé no es movia a la Pi: el
-nivell RMS de la veu és baix. Per això la parla amplifica el nivell i el
-segueix més de pressa que els altres estats. Els detalls de mida, contrast i
-velocitat s'han d'ajustar perquè els patrons siguin evidents sense perdre
-l'estètica blava.
+convencional. En parlar, dibuixar un únic punt central de vores difuminades que
+s'eixampli i es tanqui amb el nivell de sortida, sense anells. Els anells
+provats abans es veien tallats a la Pi i l'usuari prefereix una forma més suau.
+Com que el nivell RMS de la veu és baix, la parla l'amplifica, i el segueix amb
+suavitat. En silenci el punt respira lleument.
 
 Alternativa descartada: limitar-se a canviar la brillantor i l'escala dels
 gradients existents, perquè ja resulta difícil de distingir del repòs.

@@ -3,7 +3,7 @@
 from dataclasses import dataclass, fields
 import math
 
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw
 
 from .voice_display_state import DisplayState
 
@@ -54,7 +54,8 @@ def _color(blue: tuple[int, int, int], amber: tuple[int, int, int], mix: float) 
     )
 
 
-def _radial_gradient() -> Image.Image:
+def _radial_gradient(solid: float = 0.0) -> Image.Image:
+    """Fade from the center, keeping the inner `solid` fraction of the radius at full strength."""
     size = 256
     image = Image.new("L", (size, size))
     values = []
@@ -62,7 +63,7 @@ def _radial_gradient() -> Image.Image:
         for x in range(size):
             distance = math.hypot((x + 0.5 - size / 2) / (size / 2),
                                   (y + 0.5 - size / 2) / (size / 2))
-            falloff = max(0.0, 1.0 - distance)
+            falloff = max(0.0, min(1.0, (1.0 - distance) / (1.0 - solid)))
             values.append(round(255 * falloff * falloff * (3 - 2 * falloff)))
     image.putdata(values)
     return image
@@ -76,6 +77,7 @@ class VoiceLensRenderer:
             raise ValueError("Display size must be at least 32 pixels")
         self.size = size
         self._gradient = _radial_gradient()
+        self._point = _radial_gradient(0.4)
         self._state: DisplayState | None = None
         self._previous: _Lens | None = None
         self._transition_started = 0.0
@@ -94,7 +96,7 @@ class VoiceLensRenderer:
             self._level += (1 - math.exp(-elapsed / 0.33)) * (clamped - self._level)
             # Speech RMS is rarely above 0.25, so boost it and follow it faster than other states.
             voice = math.sqrt(min(1.0, 4 * clamped))
-            tau = 0.08 if voice > self._voice else 0.22
+            tau = 0.14 if voice > self._voice else 0.35
             self._voice += (1 - math.exp(-elapsed / tau)) * (voice - self._voice)
         self._last_time = now
 
@@ -133,18 +135,10 @@ class VoiceLensRenderer:
         self._glow(image, size * 0.13 * lens.core, lens.x, lens.y,
                    _color((147, 197, 253), (255, 202, 110), lens.amber), lens.opacity * 0.42)
         if lens.speaking > 0:
-            mask = Image.new("L", (size, size))
-            rings = ImageDraw.Draw(mask)
-            center = size / 2
-            for index in range(3):
-                travel = (now / 1.2 + index / 3) % 1
-                radius = size * (0.07 + travel * (0.21 + 0.07 * self._voice))
-                fade = min(1.0, travel / 0.15, (1 - travel) / 0.35)
-                rings.ellipse((center - radius, center - radius, center + radius, center + radius),
-                              outline=round((190 + 65 * self._voice) * fade * lens.speaking),
-                              width=max(1, round(size * (0.02 + 0.018 * self._voice))))
-            mask = mask.filter(ImageFilter.GaussianBlur(size * 0.005))
-            image.paste((147, 197, 253), (0, 0, size, size), mask)
+            breath = math.sin(2 * math.pi * now / 1.6)
+            radius = size * (0.145 + 0.19 * self._voice + 0.015 * breath)
+            self._glow(image, 2 * radius, 0, 0, (147, 197, 253), lens.speaking,
+                       self._point)
         if lens.thinking > 0:
             for index in range(3):
                 angle = math.tau * (now / 4 + index / 3)
@@ -154,10 +148,10 @@ class VoiceLensRenderer:
 
     def _glow(
         self, image: Image.Image, diameter: float, x: float, y: float,
-        color: tuple[int, int, int], opacity: float,
+        color: tuple[int, int, int], opacity: float, gradient: Image.Image | None = None,
     ) -> None:
         width = max(1, round(diameter))
-        mask = self._gradient.resize((width, width), Image.Resampling.BILINEAR)
+        mask = (gradient or self._gradient).resize((width, width), Image.Resampling.BILINEAR)
         mask = mask.point(lambda value: round(value * opacity))
         left = round((self.size - width) / 2 + x * self.size / 2)
         top = round((self.size - width) / 2 + y * self.size / 2)
