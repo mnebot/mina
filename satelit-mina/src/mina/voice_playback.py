@@ -92,6 +92,16 @@ class JabraAudioPlayback:
         self._draining = False
         self._loop: asyncio.AbstractEventLoop | None = None
 
+    def _take_audio(self, data: bytearray, size: int) -> None:
+        while len(data) < size and self._current is not None:
+            if not self._pending:
+                if not self._queue:
+                    break
+                self._pending = self._queue.popleft()
+            length = min(size - len(data), len(self._pending))
+            data.extend(self._pending[:length])
+            self._pending = self._pending[length:]
+
     def _callback(self, output: _OutputBuffer, frames: int, time_info: object, status: object) -> None:
         size = frames * 2 * self._channels
         data = bytearray()
@@ -102,14 +112,7 @@ class JabraAudioPlayback:
         with self._guard:
             if status:
                 self._underflow = True
-            while len(data) < size and self._current is not None:
-                if not self._pending:
-                    if not self._queue:
-                        break
-                    self._pending = self._queue.popleft()
-                length = min(size - len(data), len(self._pending))
-                data.extend(self._pending[:length])
-                self._pending = self._pending[length:]
+            self._take_audio(data, size)
             if data and self._first_audio is not None:
                 first_audio, self._first_audio = self._first_audio, None
                 loop = self._loop

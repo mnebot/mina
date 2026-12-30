@@ -3,7 +3,7 @@ import asyncio
 import logging
 import os
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import TYPE_CHECKING, Optional, Sequence
 
 from websockets.asyncio.client import ClientConnection
 
@@ -20,6 +20,9 @@ from mina.voice_client import SatelliteVoiceClient, SatelliteVoiceError
 from mina.voice_display_state import VoiceDisplayState
 from mina.voice_playback import AudioPlaybackError, JabraAudioPlayback
 from mina.wakeword import OpenWakeWordDetector
+
+if TYPE_CHECKING:
+    from mina.voice_display_worker import VoiceDisplayWorker
 
 
 logger = logging.getLogger(__name__)
@@ -113,6 +116,39 @@ async def _handle_connection(
             display.disconnected()
 
 
+def _start_display(
+    arguments: argparse.Namespace,
+) -> tuple[VoiceDisplayState | None, "VoiceDisplayWorker | None"]:
+    configured_display = os.environ.get("MINA_DISPLAY_ENABLED", "0")
+    if arguments.display is not None:
+        configured_display = "1" if arguments.display else "0"
+    if configured_display not in ("0", "1"):
+        logger.error("Invalid MINA_DISPLAY_ENABLED; display disabled")
+    if configured_display != "1":
+        return None, None
+    try:
+        from mina.voice_display_gc9a01 import GC9A01Backend, GC9A01Config
+        from mina.voice_display_worker import VoiceDisplayWorker
+
+        config = GC9A01Config(
+            bus=_display_integer(arguments.display_spi_bus, "Display SPI bus"),
+            device=_display_integer(arguments.display_spi_device, "Display SPI device"),
+            dc=_display_integer(arguments.display_dc, "Display DC pin"),
+            reset=_display_integer(arguments.display_reset, "Display reset pin"),
+            backlight=_display_integer(arguments.display_backlight, "Display backlight pin"),
+            baudrate=_display_integer(arguments.display_baudrate, "Display SPI speed"),
+        )
+        display = VoiceDisplayState()
+        display_worker = VoiceDisplayWorker(display, GC9A01Backend(config))
+        display_worker.start()
+        return display, display_worker
+    except ValueError as error:
+        logger.error("Invalid display configuration: %s; voice input continues", error)
+    except (ImportError, OSError, RuntimeError) as error:
+        logger.error("Unable to start display (%s); voice input continues", type(error).__name__)
+    return None, None
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     logging.basicConfig(
         level=logging.INFO,
@@ -126,37 +162,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "LAN benchmark mode is unencrypted and unauthenticated; use only on an isolated test network"
         )
 
-    display = None
-    display_worker = None
-    configured_display = os.environ.get("MINA_DISPLAY_ENABLED", "0")
-    if arguments.display is not None:
-        configured_display = "1" if arguments.display else "0"
-    if configured_display not in ("0", "1"):
-        logger.error("Invalid MINA_DISPLAY_ENABLED; display disabled")
-    elif configured_display == "1":
-        try:
-            from mina.voice_display_gc9a01 import GC9A01Backend, GC9A01Config
-            from mina.voice_display_worker import VoiceDisplayWorker
-
-            config = GC9A01Config(
-                bus=_display_integer(arguments.display_spi_bus, "Display SPI bus"),
-                device=_display_integer(arguments.display_spi_device, "Display SPI device"),
-                dc=_display_integer(arguments.display_dc, "Display DC pin"),
-                reset=_display_integer(arguments.display_reset, "Display reset pin"),
-                backlight=_display_integer(arguments.display_backlight, "Display backlight pin"),
-                baudrate=_display_integer(arguments.display_baudrate, "Display SPI speed"),
-            )
-            display = VoiceDisplayState()
-            display_worker = VoiceDisplayWorker(display, GC9A01Backend(config))
-            display_worker.start()
-        except ValueError as error:
-            logger.error("Invalid display configuration: %s; voice input continues", error)
-            display = None
-            display_worker = None
-        except (ImportError, OSError, RuntimeError) as error:
-            logger.error("Unable to start display (%s); voice input continues", type(error).__name__)
-            display = None
-            display_worker = None
+    display, display_worker = _start_display(arguments)
 
     try:
         wake_word = OpenWakeWordDetector(arguments.wake_word_model)
