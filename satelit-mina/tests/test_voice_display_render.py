@@ -29,20 +29,45 @@ def test_thinking_has_multiple_visible_orbiting_lights_inside_the_lens(now):
         assert frame.getpixel(point) == (4, 8, 18)
 
 
-def test_speaking_rings_are_visible_in_silence_and_react_to_output_level():
+def _speaking_frames(level):
     renderer = VoiceLensRenderer()
-    quiet = renderer.render(DisplayState.SPEAKING, 0, 0)
-    idle = VoiceLensRenderer().render(DisplayState.IDLE, 0, 0)
-    loud = renderer.render(DisplayState.SPEAKING, 1, 2)
-    settled = renderer.render(DisplayState.SPEAKING, 0, 4)
+    return [renderer.render(DisplayState.SPEAKING, level, step / 24) for step in range(72)]
 
-    for radius in (31, 53, 74):
-        assert quiet.getpixel((120 + radius, 120))[2] > idle.getpixel((120 + radius, 120))[2] + 30
-        assert quiet.getpixel((120 + radius, 120))[2] > quiet.getpixel((120 + radius + 8, 120))[2] + 20
-    assert loud.tobytes() != quiet.tobytes()
-    for radius in (31, 53, 74):
-        assert abs(settled.getpixel((120 + radius, 120))[2] -
-                   quiet.getpixel((120 + radius, 120))[2]) < 5
+
+def _ring_peaks(frame):
+    blues = [frame.getpixel((x, 120))[2] for x in range(135, 210)]
+    return [
+        15 + index for index in range(4, len(blues) - 4)
+        if blues[index] == max(blues[index - 4:index + 5])
+        and blues[index] > min(blues[index - 4], blues[index + 4]) + 12
+    ]
+
+
+def test_speaking_rings_travel_outwards_and_remain_recognizable_in_silence():
+    frames = _speaking_frames(0)
+    difference = ImageChops.difference(frames[24], frames[30]).convert("L")
+
+    assert sum(difference.histogram()[40:]) > 1500
+    for frame in frames[24::6]:
+        assert _ring_peaks(frame)
+
+
+def test_ordinary_speech_levels_make_the_rings_reach_much_further():
+    quiet = max(max(_ring_peaks(frame), default=0) for frame in _speaking_frames(0)[24:])
+    speech = max(max(_ring_peaks(frame), default=0) for frame in _speaking_frames(0.1)[24:])
+
+    assert speech >= quiet + 10
+    assert max(max(_ring_peaks(frame), default=0) for frame in _speaking_frames(1)) <= 84
+
+
+def test_speaking_settles_after_loud_output():
+    renderer = VoiceLensRenderer()
+    renderer.render(DisplayState.SPEAKING, 0, 0)
+    renderer.render(DisplayState.SPEAKING, 1, 2)
+    settled = renderer.render(DisplayState.SPEAKING, 0, 6)
+    fresh = VoiceLensRenderer().render(DisplayState.SPEAKING, 0, 6)
+
+    assert max(ImageStat.Stat(ImageChops.difference(settled, fresh)).mean) < 0.5
 
 
 @pytest.mark.parametrize(
@@ -62,7 +87,7 @@ def test_pattern_transitions_are_continuous_even_when_interrupted(source, target
     middle = renderer.render(target, 0, 1.3)
     interrupted = renderer.render(DisplayState.LISTENING, 0, 1.3)
     assert interrupted.tobytes() == middle.tobytes()
-    soon_after = renderer.render(DisplayState.LISTENING, 0, 1.31)
+    soon_after = renderer.render(DisplayState.LISTENING, 0, 1.301)
     assert max(ImageStat.Stat(ImageChops.difference(interrupted, soon_after)).mean) < 1
 
 

@@ -21,3 +21,8 @@
 - [x] 2.2 Comparar visualment diverses fases i nivells a 240 × 240, incloent-hi
   el silenci, i validar a la pantalla de la Pi si està disponible; registrar
   qualsevol comprovació física pendent.
+
+## 3. Més moviment en parlar
+
+- [x] 3.1 Fer viatjar els anells cap enfora i amplificar la reacció a la veu;
+  verificar amb proves el moviment, l'abast amb nivells habituals i el límit.

@@ -38,7 +38,7 @@ def _target(state: DisplayState, now: float, level: float) -> _Lens:
         return _Lens(1.0, 0.96 + 0.04 * math.sin(phase), 0.46 + 0.06 * math.sin(phase),
                      0.06 * math.cos(phase), 0.035 * math.sin(phase), thinking=1.0)
     if state == DisplayState.SPEAKING:
-        return _Lens(0.70 + 0.12 * level, 1.0 + 0.16 * level, 0.70 + 0.12 * level,
+        return _Lens(0.70 + 0.12 * level, 0.90 + 0.55 * level, 0.70 + 0.20 * level,
                      speaking=1.0)
     if state in (DisplayState.ERROR, DisplayState.UNAVAILABLE):
         pulse = (1 + math.sin(2 * math.pi * now / 4)) / 2
@@ -81,6 +81,7 @@ class VoiceLensRenderer:
         self._transition_started = 0.0
         self._last_time: float | None = None
         self._level = 0.0
+        self._voice = 0.0
 
     def render(self, state: DisplayState, level: float, now: float) -> Image.Image:
         if not math.isfinite(level) or not math.isfinite(now):
@@ -88,8 +89,13 @@ class VoiceLensRenderer:
         if self._last_time is not None:
             if now < self._last_time:
                 raise ValueError("Display time must not move backwards")
-            alpha = 1 - math.exp(-(now - self._last_time) / 0.33)
-            self._level += alpha * (max(0.0, min(1.0, level)) - self._level)
+            elapsed = now - self._last_time
+            clamped = max(0.0, min(1.0, level))
+            self._level += (1 - math.exp(-elapsed / 0.33)) * (clamped - self._level)
+            # Speech RMS is rarely above 0.25, so boost it and follow it faster than other states.
+            voice = math.sqrt(min(1.0, 4 * clamped))
+            tau = 0.08 if voice > self._voice else 0.22
+            self._voice += (1 - math.exp(-elapsed / tau)) * (voice - self._voice)
         self._last_time = now
 
         if self._state is None:
@@ -109,7 +115,8 @@ class VoiceLensRenderer:
         assert self._previous is not None and self._state is not None
         progress = min(1.0, (now - self._transition_started) / 0.6)
         eased = progress * progress * (3 - 2 * progress)
-        return _interpolate(self._previous, _target(self._state, now, self._level), eased)
+        level = self._voice if self._state == DisplayState.SPEAKING else self._level
+        return _interpolate(self._previous, _target(self._state, now, level), eased)
 
     def _draw(self, lens: _Lens, now: float) -> Image.Image:
         size = self.size
@@ -129,10 +136,13 @@ class VoiceLensRenderer:
             mask = Image.new("L", (size, size))
             rings = ImageDraw.Draw(mask)
             center = size / 2
-            for fraction in (0.13, 0.22, 0.31):
-                radius = size * (fraction + 0.015 * self._level)
+            for index in range(3):
+                travel = (now / 1.2 + index / 3) % 1
+                radius = size * (0.07 + travel * (0.21 + 0.07 * self._voice))
+                fade = min(1.0, travel / 0.15, (1 - travel) / 0.35)
                 rings.ellipse((center - radius, center - radius, center + radius, center + radius),
-                              outline=round(220 * lens.speaking), width=max(1, round(size * 0.02)))
+                              outline=round((190 + 65 * self._voice) * fade * lens.speaking),
+                              width=max(1, round(size * (0.02 + 0.018 * self._voice))))
             mask = mask.filter(ImageFilter.GaussianBlur(size * 0.005))
             image.paste((147, 197, 253), (0, 0, size, size), mask)
         if lens.thinking > 0:

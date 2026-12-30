@@ -68,10 +68,11 @@ Totes les transicions entre estats han d'utilitzar corbes d'acceleració suaus (
   * El nucli pulsa lentament i l'òrbita completa un cicle cada $4\text{ s}$.
 
 ### Estat 4: `SPEAKING` (Parlant / Responent)
-* **Comportament:** Tres anells concèntrics de llum es modulen amb l'àudio de sortida.
+* **Comportament:** Tres anells concèntrics de llum neixen al centre i viatgen cap enfora, com ones de so, i es modulen amb l'àudio de sortida.
 * **Paràmetres:**
-  * El nivell suavitzat de l'àudio expandeix els anells, l'iris i el nucli.
-  * Els anells es mantenen centrats i visibles durant les pauses, i tornen suaument a la mida de silenci.
+  * Cada anell recorre la lent en $1.2\text{ s}$ (un anell cada $0.4\text{ s}$), apareixent i esvaint-se suaument.
+  * El nivell de veu s'amplifica ($\sqrt{4 \cdot \text{RMS}}$, fins a $1$) i se segueix amb un atac de $80\text{ ms}$ i una caiguda de $220\text{ ms}$; fa créixer l'abast, el gruix i la brillantor dels anells, l'iris i el nucli.
+  * Els anells continuen movent-se durant les pauses, amb l'abast i la intensitat de silenci.
   * El moviment queda contingut dins del $70\%$ central de l'esfera.
 
 ### Estat 5: `CONFIRMATION` (Pausa / Tancament d'acció)
