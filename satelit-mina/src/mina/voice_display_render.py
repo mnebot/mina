@@ -3,7 +3,7 @@
 from dataclasses import dataclass, fields
 import math
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 from .voice_display_state import DisplayState
 
@@ -16,6 +16,8 @@ class _Lens:
     x: float = 0.0
     y: float = 0.0
     amber: float = 0.0
+    thinking: float = 0.0
+    speaking: float = 0.0
 
 
 def _interpolate(start: _Lens, end: _Lens, amount: float) -> _Lens:
@@ -34,9 +36,10 @@ def _target(state: DisplayState, now: float, level: float) -> _Lens:
     if state == DisplayState.THINKING:
         phase = 2 * math.pi * now / 4
         return _Lens(1.0, 0.96 + 0.04 * math.sin(phase), 0.46 + 0.06 * math.sin(phase),
-                     0.06 * math.cos(phase), 0.035 * math.sin(phase))
+                     0.06 * math.cos(phase), 0.035 * math.sin(phase), thinking=1.0)
     if state == DisplayState.SPEAKING:
-        return _Lens(0.70 + 0.12 * level, 1.0 + 0.16 * level, 0.70 + 0.12 * level)
+        return _Lens(0.70 + 0.12 * level, 1.0 + 0.16 * level, 0.70 + 0.12 * level,
+                     speaking=1.0)
     if state in (DisplayState.ERROR, DisplayState.UNAVAILABLE):
         pulse = (1 + math.sin(2 * math.pi * now / 4)) / 2
         return _Lens(0.94, 0.92 + 0.06 * pulse, 0.45 + 0.12 * pulse, amber=1.0)
@@ -100,7 +103,7 @@ class VoiceLensRenderer:
             self._transition_started = now
             self._state = state
             current = self._current(now)
-        return self._draw(current)
+        return self._draw(current, now)
 
     def _current(self, now: float) -> _Lens:
         assert self._previous is not None and self._state is not None
@@ -108,7 +111,7 @@ class VoiceLensRenderer:
         eased = progress * progress * (3 - 2 * progress)
         return _interpolate(self._previous, _target(self._state, now, self._level), eased)
 
-    def _draw(self, lens: _Lens) -> Image.Image:
+    def _draw(self, lens: _Lens, now: float) -> Image.Image:
         size = self.size
         image = Image.new("RGB", (size, size), (4, 8, 18))
         draw = ImageDraw.Draw(image)
@@ -122,6 +125,21 @@ class VoiceLensRenderer:
                    _color((59, 130, 246), (229, 145, 52), lens.amber), lens.opacity)
         self._glow(image, size * 0.13 * lens.core, lens.x, lens.y,
                    _color((147, 197, 253), (255, 202, 110), lens.amber), lens.opacity * 0.42)
+        if lens.speaking > 0:
+            mask = Image.new("L", (size, size))
+            rings = ImageDraw.Draw(mask)
+            center = size / 2
+            for fraction in (0.13, 0.22, 0.31):
+                radius = size * (fraction + 0.015 * self._level)
+                rings.ellipse((center - radius, center - radius, center + radius, center + radius),
+                              outline=round(220 * lens.speaking), width=max(1, round(size * 0.02)))
+            mask = mask.filter(ImageFilter.GaussianBlur(size * 0.005))
+            image.paste((147, 197, 253), (0, 0, size, size), mask)
+        if lens.thinking > 0:
+            for index in range(3):
+                angle = math.tau * (now / 4 + index / 3)
+                self._glow(image, size * 0.18, 0.36 * math.cos(angle), 0.27 * math.sin(angle),
+                           (147, 197, 253), 0.90 * lens.thinking)
         return image
 
     def _glow(

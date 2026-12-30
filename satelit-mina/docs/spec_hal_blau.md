@@ -62,16 +62,17 @@ Totes les transicions entre estats han d'utilitzar corbes d'acceleració suaus (
   * **Modulació per veu (RMS/Volum):** L'amplitud del micròfon controla l'escala del nucli dins d'un rang acotat ($1.0$ a $1.22$). Cal aplicar un filtre de suavitzat (*low-pass filter* / *lerp* amb factor $\alpha \approx 0.12$) perquè el moviment sigui fluid com un líquid dens, mai tremolós.
 
 ### Estat 3: `THINKING` (Processant / Reflexionant)
-* **Comportament:** Deriva òptica lenta (substitueix qualsevol *spinner* o roda de càrrega).
+* **Comportament:** Tres punts de llum difusa orbiten dins la lent, sense mostrar una roda de càrrega ni un percentatge.
 * **Paràmetres:**
-  * El nucli central es desplaça en una òrbita el·líptica molt tancada (radi màxim del $6\%$ respecte al centre) o fa un lleu moviment pendular.
-  * La intensitat del color s'aprofundeix cap a `--iris-mid` mentre el centre pulsa molt lentament (cicle de $4\text{ s}$).
+  * Els punts segueixen una òrbita el·líptica visible, amb semieixos del $18\%$ i el $13.5\%$ del diàmetre de pantalla.
+  * El nucli pulsa lentament i l'òrbita completa un cicle cada $4\text{ s}$.
 
 ### Estat 4: `SPEAKING` (Parlant / Responent)
-* **Comportament:** Modulació orgànica sincronitzada amb la síntesi de veu (TTS).
+* **Comportament:** Tres anells concèntrics de llum es modulen amb l'àudio de sortida.
 * **Paràmetres:**
-  * L'ona de sortida d'àudio modula tant el radi del `--core-highlight` com l'expansió de l'iris.
-  * El moviment es manté estrictament centrat i contingut dins del $70\%$ central de l'esfera, amb retorn suau al centre durant les pauses entre frases.
+  * El nivell suavitzat de l'àudio expandeix els anells, l'iris i el nucli.
+  * Els anells es mantenen centrats i visibles durant les pauses, i tornen suaument a la mida de silenci.
+  * El moviment queda contingut dins del $70\%$ central de l'esfera.
 
 ### Estat 5: `CONFIRMATION` (Pausa / Tancament d'acció)
 * **Comportament:** Condensació breu i retorn a la calma.

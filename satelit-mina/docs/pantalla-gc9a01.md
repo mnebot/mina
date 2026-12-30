@@ -4,6 +4,10 @@ La pantalla és opcional. Mostra una lent blava en repòs, escolta, processament
 i reproducció; indica errors o desconnexió en ambre. La veu continua si la
 pantalla està desactivada o falla. No s'envien àudio ni text a la pantalla.
 
+En processar una petició, tres punts de llum orbiten dins la lent. En
+reproduir una resposta, tres anells concèntrics reaccionen al volum i
+continuen visibles durant les pauses. Les transicions són suaus.
+
 ## Connexions
 
 Configuració utilitzada a la prova amb Debian 13, ARM64 i Python 3.13:
@@ -47,8 +51,8 @@ als desplegaments posteriors. Els pins són números GPIO BCM.
 El controlador és [Adafruit CircuitPython RGB Display](https://github.com/adafruit/Adafruit_CircuitPython_RGB_Display),
 amb llicència MIT; també s'utilitzen Blinka, Pillow, `gpiod` i `spidev`. La
 prova física independent amb Adafruit va mostrar blau i vermell a la pantalla;
-el funcionament de la integració completa i la latència de veu encara s'han de
-verificar a la Pi.
+els nous patrons visuals, el rendiment de renderització, el funcionament de la
+integració completa i la latència de veu encara s'han de verificar a la Pi.
 
 ## Comprovacions i desactivació
 
