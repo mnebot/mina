@@ -16,9 +16,32 @@ from typing import Callable, Sequence
 
 DEFAULT_WAKE_WORD_MODEL = PurePosixPath("/opt/mina/models/mina.onnx")
 DEFAULT_ENV_FILE = PurePosixPath("/etc/mina/voice-input.env")
+DISPLAY_DROPIN = PurePosixPath(
+    "/etc/systemd/system/mina-voice-input.service.d/50-mina-display.conf"
+)
+_DISPLAY_DEFAULTS = {
+    "MINA_DISPLAY_SPI_BUS": "0",
+    "MINA_DISPLAY_SPI_DEVICE": "0",
+    "MINA_DISPLAY_DC": "25",
+    "MINA_DISPLAY_RESET": "27",
+    "MINA_DISPLAY_BACKLIGHT": "18",
+    "MINA_DISPLAY_BAUDRATE": "32000000",
+}
+_DISPLAY_DROPIN = "# Managed by Mina voice bootstrap\n[Service]\nSupplementaryGroups=spi gpio\n"
+_DISPLAY_PACKAGES = [
+    "Pillow==12.3.0", "adafruit-circuitpython-rgb-display==3.14.6",
+    "Adafruit-Blinka==10.6.0", "adafruit-circuitpython-busdevice==5.2.17",
+    "Adafruit-PlatformDetect==3.91.0", "Adafruit-PureIO==1.1.13",
+    "binho-host-adapter==0.1.6", "pyftdi==0.57.2", "packaging==26.4",
+    "adafruit-circuitpython-typing==1.13.0", "sysv_ipc==1.2.0",
+    "pyserial==3.5", "pyusb==1.3.1", "adafruit-circuitpython-requests==4.1.19",
+    "typing_extensions==4.16.0", "Adafruit-Circuitpython-ConnectionManager==3.1.8",
+    "gpiod==2.6.0", "spidev==3.8",
+]
 _SETTINGS = {
     "MINA_AUDIO_DEVICE_NAME", "MINA_WAKE_WORD_MODEL_PATH", "MINA_CENTRAL_HOST",
     "MINA_CENTRAL_PORT", "MINA_CENTRAL_DEVICE_ID", "MINA_SILENCE_SECONDS",
+    "MINA_DISPLAY_ENABLED", *_DISPLAY_DEFAULTS,
 }
 
 DOWNLOAD_WAKE_ASSETS = """
@@ -132,6 +155,91 @@ def _ensure_portaudio(runner: CommandRunner) -> None:
     _run(["apt-get", "install", "--yes", "--no-install-recommends", "libportaudio2"], runner=runner)
 
 
+def _display_configuration(values: dict[str, str]) -> bool:
+    try:
+        numbers = {name: int(values[name]) for name in _DISPLAY_DEFAULTS}
+    except (ValueError, KeyError):
+        return False
+    pins = [numbers[name] for name in ("MINA_DISPLAY_DC", "MINA_DISPLAY_RESET", "MINA_DISPLAY_BACKLIGHT")]
+    return (
+        all(value >= 0 for value in numbers.values())
+        and len(set(pins)) == 3
+        and 1 <= numbers["MINA_DISPLAY_BAUDRATE"] <= 32_000_000
+    )
+
+
+def _configure_display_groups(root: Path, enabled: bool, runner: CommandRunner) -> None:
+    dropin = _system_path(root, DISPLAY_DROPIN)
+    _reject_symlink_components(dropin, root)
+    if dropin.exists():
+        if not dropin.is_file() or dropin.read_text(encoding="utf-8") != _DISPLAY_DROPIN:
+            raise BootstrapError("Display service drop-in is not managed by Mina")
+    if enabled:
+        for group in ("spi", "gpio"):
+            result = _run(["getent", "group", group], runner=runner, check=False)
+            if result.returncode:
+                logger.error("Required display group %s is unavailable", group)
+                raise BootstrapError(f"Display group {group} is unavailable")
+        _run(
+            ["install", "-d", "--owner", "root", "--group", "root", "--mode", "0755", str(dropin.parent)],
+            runner=runner,
+        )
+        descriptor, name = tempfile.mkstemp(dir=dropin.parent, prefix=".mina-display.", text=True)
+        source = Path(name)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+                file.write(_DISPLAY_DROPIN)
+            _install_file(source, dropin, group="root", mode="0644", runner=runner)
+        finally:
+            source.unlink(missing_ok=True)
+    elif dropin.exists():
+        dropin.unlink()
+
+
+def _install_display(pip: list[str], runner: CommandRunner) -> None:
+    missing = []
+    for package in ("build-essential", "python3-dev"):
+        status = _run(
+            ["dpkg-query", "-W", "-f=${Status}", package],
+            runner=runner, capture_output=True, check=False,
+        )
+        if status.returncode or status.stdout.strip() != "install ok installed":
+            missing.append(package)
+    if missing:
+        _run(["apt-get", "update"], runner=runner)
+        _run(["apt-get", "install", "--yes", "--no-install-recommends", *missing], runner=runner)
+    _run(pip + ["--index-url", "https://pypi.org/simple", *_DISPLAY_PACKAGES], runner=runner)
+
+
+def _validate_voice_settings(
+    central_host: str | None, central_port: int | None, central_device_id: str | None,
+    audio_device_name: str, silence_seconds: int,
+) -> tuple[str, int, str]:
+    if not central_host or central_host != central_host.strip():
+        raise BootstrapError("MINA_CENTRAL_HOST is required")
+    if isinstance(central_port, bool) or not isinstance(central_port, int) or not 1 <= central_port <= 65535:
+        raise BootstrapError("MINA_CENTRAL_PORT must be a valid port")
+    if not central_device_id or central_device_id != central_device_id.strip():
+        raise BootstrapError("MINA_CENTRAL_DEVICE_ID is required")
+    if not audio_device_name.strip() or isinstance(silence_seconds, bool) or not 1 <= silence_seconds <= 25:
+        raise BootstrapError("Invalid audio device or silence duration")
+    return central_host, central_port, central_device_id
+
+
+def _display_values(
+    display_options: dict[str, str] | None, display_enabled: bool,
+) -> tuple[dict[str, str], bool]:
+    values = dict(_DISPLAY_DEFAULTS)
+    if display_options is not None:
+        for name in _DISPLAY_DEFAULTS:
+            if name in display_options:
+                values[name] = display_options[name]
+    if not _display_configuration(values):
+        logger.error("Invalid display configuration; display disabled")
+        return dict(_DISPLAY_DEFAULTS), False
+    return {name: str(int(value)) for name, value in values.items()}, display_enabled
+
+
 def bootstrap(
     *,
     wake_word_model_source: Path | None,
@@ -140,6 +248,8 @@ def bootstrap(
     central_device_id: str | None = None,
     audio_device_name: str = "Jabra SPEAK 510",
     silence_seconds: int = 1,
+    display_enabled: bool = False,
+    display_options: dict[str, str] | None = None,
     root: Path = Path("/"),
     runner: CommandRunner = subprocess.run,
 ) -> None:
@@ -154,14 +264,9 @@ def bootstrap(
         or wake_word_model_source.is_symlink() or wake_word_model_source.stat().st_size == 0
     ):
         raise BootstrapError("A local `mina` wake-word model is required")
-    if not central_host or central_host != central_host.strip():
-        raise BootstrapError("MINA_CENTRAL_HOST is required")
-    if isinstance(central_port, bool) or not isinstance(central_port, int) or not 1 <= central_port <= 65535:
-        raise BootstrapError("MINA_CENTRAL_PORT must be a valid port")
-    if not central_device_id or central_device_id != central_device_id.strip():
-        raise BootstrapError("MINA_CENTRAL_DEVICE_ID is required")
-    if not audio_device_name.strip() or isinstance(silence_seconds, bool) or not 1 <= silence_seconds <= 25:
-        raise BootstrapError("Invalid audio device or silence duration")
+    central_host, central_port, central_device_id = _validate_voice_settings(
+        central_host, central_port, central_device_id, audio_device_name, silence_seconds,
+    )
     values = {
         "MINA_AUDIO_DEVICE_NAME": audio_device_name,
         "MINA_WAKE_WORD_MODEL_PATH": str(model),
@@ -170,6 +275,9 @@ def bootstrap(
         "MINA_CENTRAL_DEVICE_ID": central_device_id,
         "MINA_SILENCE_SECONDS": str(silence_seconds),
     }
+    display_values, display_enabled = _display_values(display_options, display_enabled)
+    values.update(display_values)
+    values["MINA_DISPLAY_ENABLED"] = "1" if display_enabled else "0"
     for value in values.values():
         _systemd_value(value)
     for path in (model.parent, environment.parent):
@@ -196,6 +304,16 @@ def bootstrap(
         runner=runner,
     )
     _run(pip + ["--no-deps", "openwakeword==0.6.0"], runner=runner)
+    try:
+        if display_enabled:
+            _install_display(pip, runner)
+        _configure_display_groups(root, display_enabled, runner)
+    except (BootstrapError, OSError, UnicodeError, subprocess.CalledProcessError) as error:
+        logger.error("Unable to configure display (%s); voice input continues", type(error).__name__)
+        try:
+            _configure_display_groups(root, False, runner)
+        except (BootstrapError, OSError, UnicodeError, subprocess.CalledProcessError) as cleanup_error:
+            logger.error("Unable to remove display service access (%s)", type(cleanup_error).__name__)
     _run([str(python), "-c", DOWNLOAD_WAKE_ASSETS], runner=runner)
     _install_file(wake_word_model_source, model, group="mina", mode="0640", runner=runner)
     _run(["runuser", "-u", "mina", "--", str(python), "-c", VALIDATE_WAKE_WORD, str(model)], runner=runner)
@@ -235,6 +353,15 @@ def _existing_settings(path: Path) -> dict[str, str]:
     return result
 
 
+def _display_enabled(argument: bool | None, configured: str | None) -> bool:
+    if argument is not None:
+        configured = "1" if argument else "0"
+    if configured not in ("0", "1"):
+        logger.error("Invalid MINA_DISPLAY_ENABLED; display disabled")
+        return False
+    return configured == "1"
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     if os.name != "posix" or os.geteuid() != 0:
         raise SystemExit("Run this bootstrap as root on the Mina Linux target")
@@ -245,6 +372,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--central-port")
     parser.add_argument("--central-device-id")
     parser.add_argument("--silence-seconds")
+    parser.add_argument("--display", action=argparse.BooleanOptionalAction, default=None)
+    for name in _DISPLAY_DEFAULTS:
+        parser.add_argument("--" + name.lower().replace("mina_", "").replace("_", "-"))
     arguments = parser.parse_args(argv)
     try:
         _disable_service(Path("/etc/systemd/system/mina-voice-input.service"), subprocess.run)
@@ -255,6 +385,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         port = setting(arguments.central_port, "MINA_CENTRAL_PORT")
         silence = setting(arguments.silence_seconds, "MINA_SILENCE_SECONDS", "1")
+        display_enabled = _display_enabled(arguments.display, setting(None, "MINA_DISPLAY_ENABLED", "0"))
+        display_options = {
+            name: setting(getattr(arguments, name.lower().replace("mina_", "")), name, default) or ""
+            for name, default in _DISPLAY_DEFAULTS.items()
+        }
         try:
             central_port = int(port) if port is not None else None
             silence_seconds = int(silence) if silence is not None else 1
@@ -268,6 +403,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             central_device_id=setting(arguments.central_device_id, "MINA_CENTRAL_DEVICE_ID"),
             audio_device_name=setting(arguments.audio_device, "MINA_AUDIO_DEVICE_NAME", "Jabra SPEAK 510") or "",
             silence_seconds=silence_seconds,
+            display_enabled=display_enabled,
+            display_options=display_options,
         )
     except BootstrapError as error:
         logger.error("%s", error)

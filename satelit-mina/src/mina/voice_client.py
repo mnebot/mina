@@ -12,6 +12,8 @@ from websockets.asyncio.client import ClientConnection
 from websockets.exceptions import ConnectionClosed
 
 from mina.voice_capture import CaptureEvent, PostWakeCapture
+from mina.voice_display_level import pcm_level
+from mina.voice_display_state import VoiceDisplayState
 
 
 _LOG = logging.getLogger(__name__)
@@ -36,7 +38,9 @@ class AudioSource(Protocol):
 
 class AudioPlayer(Protocol):
     async def start(
-        self, interaction_id: str, sample_rate: int, on_first_audio: Callable[[float], None]
+        self, interaction_id: str, sample_rate: int, on_first_audio: Callable[[float], None],
+        on_drained: Callable[[], None] | None = None,
+        on_level: Callable[[float], None] | None = None,
     ) -> None: ...
 
     async def put(self, interaction_id: str, pcm: bytes) -> None: ...
@@ -114,11 +118,13 @@ async def _in_thread(function: Callable[[], _T]) -> _T:
 
 class SatelliteVoiceClient:
     def __init__(
-        self, source: AudioSource, capture: PostWakeCapture, player: AudioPlayer
+        self, source: AudioSource, capture: PostWakeCapture, player: AudioPlayer,
+        *, display: VoiceDisplayState | None = None,
     ) -> None:
         self._source = source
         self._capture = capture
         self._player = player
+        self._display = display
         self._current: str | None = None
         self._known: set[str] = set()
         self._stage = "idle"
@@ -142,6 +148,16 @@ class SatelliteVoiceClient:
                 max(0.0, played_at - self._speech_ended_at),
                 max(0.0, played_at - self._wake_detected_at),
             )
+            if self._display is not None:
+                delay = played_at - time.monotonic()
+                if delay > 0:
+                    asyncio.get_running_loop().call_later(delay, self._display.speaking, identifier)
+                else:
+                    self._display.speaking(identifier)
+
+    def _record_playback_drained(self, identifier: str) -> None:
+        if self._display is not None:
+            self._display.finished(identifier)
 
     async def _send(
         self, connection: ClientConnection, kind: str, identifier: str,
@@ -168,6 +184,8 @@ class SatelliteVoiceClient:
         self._loss_count = loss_count
         self._wake_detected_at = detected_at
         self._speech_ended_at = None
+        if self._display is not None:
+            self._display.listening(identifier)
         _LOG.info("Voice wake detected interaction_id=%s", identifier)
         await self._player.stop()
         if previous is not None:
@@ -180,6 +198,8 @@ class SatelliteVoiceClient:
         await self._send(connection, _INTERACTION_ERROR, self._current, code="audio_error")
         self._stage = "finished"
         self._capture.reset()
+        if self._display is not None:
+            self._display.failed(self._current)
         _LOG.warning("Microphone audio was lost during an interaction")
 
     async def _capture_event(
@@ -212,9 +232,13 @@ class SatelliteVoiceClient:
                 else 0.0,
             )
             self._stage = "waiting"
+            if self._display is not None:
+                self._display.thinking(self._current)
             await self._send(connection, "input.end", self._current)
         elif event.kind == "empty":
             self._stage = "finished"
+            if self._display is not None:
+                self._display.failed(self._current)
             await self._send(connection, _INTERACTION_ERROR, self._current, code="audio_error")
             _LOG.warning("No speech detected after wake word")
         else:
@@ -224,6 +248,8 @@ class SatelliteVoiceClient:
     async def _capture_audio(self, connection: ClientConnection) -> None:
         while True:
             frame = await _in_thread(self._source.capture)
+            if self._display is not None and self._stage == "capturing" and self._current is not None:
+                self._display.input_level(self._current, pcm_level(frame))
             if self._stage == "capturing" and self._source.loss_count() != self._loss_count:
                 await self._abort_lost_audio(connection)
                 continue
@@ -249,11 +275,15 @@ class SatelliteVoiceClient:
     async def _start_playback(self, identifier: str, control: dict[str, object]) -> None:
         if self._stage != "waiting":
             raise SatelliteVoiceError("Voice output arrived out of sequence")
-        await self._player.start(
-            identifier,
-            int(control["sample_rate_hz"]),
-            lambda played_at, current=identifier: self._record_first_audio(current, played_at),
-        )
+        first_audio = lambda played_at: self._record_first_audio(identifier, played_at)
+        if self._display is None:
+            await self._player.start(identifier, int(control["sample_rate_hz"]), first_audio)
+        else:
+            await self._player.start(
+                identifier, int(control["sample_rate_hz"]), first_audio,
+                lambda: self._record_playback_drained(identifier),
+                self._display.output_level_sink(identifier),
+            )
         if identifier != self._current:
             await self._player.stop()
             return
@@ -263,6 +293,8 @@ class SatelliteVoiceClient:
         await self._player.stop()
         if identifier == self._current:
             self._stage = "finished"
+            if self._display is not None:
+                self._display.failed(identifier)
             _LOG.warning("Central voice interaction failed: %s", code)
 
     async def _response_control(

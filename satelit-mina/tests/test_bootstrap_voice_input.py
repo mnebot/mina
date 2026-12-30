@@ -10,14 +10,23 @@ from scripts.bootstrap_voice_input import BootstrapError, bootstrap
 
 
 class BootstrapRunner:
-    def __init__(self, *, portaudio_installed=True, reject_central=False):
+    def __init__(
+        self, *, portaudio_installed=True, reject_central=False,
+        fail_display_install=False, missing_group=None,
+    ):
         self.commands = []
         self.portaudio_installed = portaudio_installed
         self.reject_central = reject_central
+        self.fail_display_install = fail_display_install
+        self.missing_group = missing_group
 
     def __call__(self, command, **kwargs):
         command = list(command)
         self.commands.append(command)
+        if self.fail_display_install and "spidev==3.8" in command:
+            raise subprocess.CalledProcessError(1, command)
+        if command[:2] == ["getent", "group"] and command[-1] == self.missing_group:
+            return subprocess.CompletedProcess(command, 2, stdout="", stderr="")
         if command[0] == "dpkg-query":
             return subprocess.CompletedProcess(
                 command,
@@ -141,6 +150,52 @@ def test_bootstrap_can_be_repeated_without_duplicate_configuration(setup):
     assert sum(command[:3] == ["systemctl", "enable", "--now"] for command in runner.commands) == 2
 
 
+def test_optional_display_dependencies_and_groups_are_removed_when_disabled(setup):
+    root, model = setup
+    runner = BootstrapRunner()
+    configure(root, model, runner, display_enabled=True, display_options={"MINA_DISPLAY_SPI_BUS": "1"})
+    environment = (root / "etc/mina/voice-input.env").read_text(encoding="utf-8")
+    dropin = root / "etc/systemd/system/mina-voice-input.service.d/50-mina-display.conf"
+    assert 'MINA_DISPLAY_ENABLED="1"' in environment
+    assert 'MINA_DISPLAY_SPI_BUS="1"' in environment
+    assert dropin.read_text(encoding="utf-8") == bootstrap_voice_input._DISPLAY_DROPIN
+    assert any("spidev==3.8" in command and "gpiod==2.6.0" in command for command in runner.commands)
+    assert not any(command[0] == "usermod" for command in runner.commands)
+
+    configure(root, model, runner, display_enabled=False)
+    assert not dropin.exists()
+    assert 'MINA_DISPLAY_ENABLED="0"' in (root / "etc/mina/voice-input.env").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("failure", ["install", "group", "invalid"])
+def test_display_configuration_failure_does_not_block_voice(setup, caplog, failure):
+    root, model = setup
+    configure(root, model, BootstrapRunner(), display_enabled=True)
+    dropin = root / "etc/systemd/system/mina-voice-input.service.d/50-mina-display.conf"
+    assert dropin.exists()
+    runner = BootstrapRunner(
+        fail_display_install=failure == "install",
+        missing_group="gpio" if failure == "group" else None,
+    )
+    options = {"MINA_DISPLAY_DC": "invalid"} if failure == "invalid" else None
+    configure(root, model, runner, display_enabled=True, display_options=options)
+    assert not dropin.exists()
+    assert runner.commands[-1] == ["systemctl", "enable", "--now", "mina-voice-input.service"]
+    assert "display" in caplog.text.lower()
+
+
+def test_unmanaged_display_dropin_is_not_replaced_or_deleted(setup, caplog):
+    root, model = setup
+    dropin = root / "etc/systemd/system/mina-voice-input.service.d/50-mina-display.conf"
+    dropin.parent.mkdir()
+    dropin.write_text("custom configuration", encoding="utf-8")
+    runner = BootstrapRunner()
+    configure(root, model, runner)
+    assert dropin.read_text(encoding="utf-8") == "custom configuration"
+    assert runner.commands[-1] == ["systemctl", "enable", "--now", "mina-voice-input.service"]
+    assert "Unable to configure display" in caplog.text
+
+
 @pytest.mark.parametrize("silence_seconds", [1, 7, 25])
 def test_bootstrap_preserves_silence_duration_override(setup, silence_seconds):
     root, model = setup
@@ -178,6 +233,32 @@ def test_bootstrap_cli_defaults_and_overrides(
 
     assert bootstrap_voice_input.main(arguments) == 0
     assert calls["silence_seconds"] == expected
+
+
+def test_bootstrap_cli_preserves_and_overrides_display_settings(monkeypatch):
+    previous = {
+        "MINA_CENTRAL_HOST": "central.tailnet",
+        "MINA_CENTRAL_PORT": "8765",
+        "MINA_CENTRAL_DEVICE_ID": "central-id",
+        "MINA_DISPLAY_ENABLED": "1",
+        "MINA_DISPLAY_SPI_BUS": "1",
+        "MINA_DISPLAY_DC": "24",
+    }
+    calls = {}
+    monkeypatch.setattr(
+        bootstrap_voice_input,
+        "os",
+        SimpleNamespace(name="posix", geteuid=lambda: 0, environ={}),
+    )
+    monkeypatch.setattr(bootstrap_voice_input, "_disable_service", lambda *args: None)
+    monkeypatch.setattr(bootstrap_voice_input, "_existing_settings", lambda path: previous)
+    monkeypatch.setattr(bootstrap_voice_input, "bootstrap", lambda **kwargs: calls.update(kwargs))
+    assert bootstrap_voice_input.main(["--display-dc", "22"]) == 0
+    assert calls["display_enabled"] is True
+    assert calls["display_options"]["MINA_DISPLAY_SPI_BUS"] == "1"
+    assert calls["display_options"]["MINA_DISPLAY_DC"] == "22"
+    assert bootstrap_voice_input.main(["--no-display"]) == 0
+    assert calls["display_enabled"] is False
 
 
 def test_existing_protected_configuration_round_trips(setup, monkeypatch):

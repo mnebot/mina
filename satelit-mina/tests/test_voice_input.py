@@ -1,8 +1,10 @@
 import os
+import asyncio
 import re
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -10,6 +12,7 @@ from mina import voice_input
 from mina.audio import AudioDeviceError
 from mina.secure_transport import SecureTransportError
 from mina.voice_client import SatelliteVoiceError
+from mina.voice_display_state import DisplayState, VoiceDisplayState
 
 
 ARGS = [
@@ -120,8 +123,9 @@ def test_voice_input_uses_secure_central_and_closes_capture(
             calls["capture"] = (wake, vad, silence_seconds)
 
     class Client:
-        def __init__(self, audio, capture, player):
+        def __init__(self, audio, capture, player, *, display=None):
             calls["client"] = (audio, capture, player)
+            assert display is None
 
         async def run(self, websocket):
             raise SatelliteVoiceError("private message")
@@ -134,6 +138,8 @@ def test_voice_input_uses_secure_central_and_closes_capture(
             with pytest.raises(SecureTransportError) as error:
                 await handler("connection")
             assert "private" not in str(error.value)
+            with pytest.raises(SecureTransportError):
+                await handler("reconnection")
 
     monkeypatch.setattr(voice_input, "OpenWakeWordDetector", lambda model: ("wake", model))
     monkeypatch.setattr(voice_input, "WebRtcVoiceActivityDetector", lambda: "vad")
@@ -159,6 +165,117 @@ def test_voice_input_uses_secure_central_and_closes_capture(
     assert calls["closed"]
     assert not hasattr(voice_input, "FasterWhisperSpeechRecognition")
     assert not hasattr(voice_input, "MinaServiceTextInput")
+
+
+def test_optional_display_tracks_connections_and_reconnections():
+    async def run():
+        display = VoiceDisplayState()
+
+        class Client:
+            async def run(self, websocket):
+                assert display.state == DisplayState.IDLE
+                raise SatelliteVoiceError("private message")
+
+        for connection in ("connection", "reconnection"):
+            assert display.state == DisplayState.UNAVAILABLE
+            with pytest.raises(SecureTransportError):
+                await voice_input._handle_connection(
+                    Client(), connection, lan_benchmark=False, display=display
+                )
+            assert display.state == DisplayState.UNAVAILABLE
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("failure", ["configuration", "dependency"])
+def test_display_startup_failure_does_not_prevent_voice(monkeypatch, caplog, failure):
+    seen = []
+
+    class Client:
+        def __init__(self, audio, capture, player, *, display=None):
+            seen.append(display)
+
+        async def run(self, websocket):
+            pass
+
+    class Transport:
+        def __init__(self, *args):
+            pass
+
+        async def run(self, handler):
+            await handler("connection")
+
+    class Audio:
+        def close(self):
+            seen.append("closed")
+
+    monkeypatch.setattr(voice_input, "OpenWakeWordDetector", lambda *args: object())
+    monkeypatch.setattr(voice_input, "WebRtcVoiceActivityDetector", lambda: object())
+    monkeypatch.setattr(voice_input, "JabraAudioPlayback", lambda **kwargs: object())
+    monkeypatch.setattr(voice_input, "AlsaAudioDeviceBackend", lambda: object())
+    monkeypatch.setattr(voice_input, "JabraAudioCapture", lambda *args, **kwargs: Audio())
+    monkeypatch.setattr(voice_input, "PostWakeCapture", lambda *args, **kwargs: object())
+    monkeypatch.setattr(voice_input, "SatelliteVoiceClient", Client)
+    monkeypatch.setattr(voice_input, "SecureVoiceTransport", Transport)
+    extra = ["--display", "--display-spi-bus", "invalid"]
+    if failure == "dependency":
+        monkeypatch.setitem(sys.modules, "mina.voice_display_gc9a01", None)
+        extra = ["--display"]
+    assert voice_input.main(ARGS + extra) == 0
+    assert seen == [None, "closed"]
+    expected = "Display SPI bus must be an integer" if failure == "configuration" else "Unable to start display"
+    assert expected in caplog.text
+
+
+def test_enabled_display_follows_the_service_lifecycle(monkeypatch):
+    from mina import voice_display_gc9a01, voice_display_worker
+
+    seen = []
+
+    class Worker:
+        def __init__(self, state, backend):
+            self.state = state
+            seen.append(("configuration", backend.config))
+
+        def start(self):
+            seen.append(("start", self.state.state))
+
+        def stop(self):
+            seen.append(("stop", self.state.state))
+
+    class Backend:
+        def __init__(self, config):
+            self.config = config
+
+    class Client:
+        def __init__(self, audio, capture, player, *, display=None):
+            self.display = display
+
+        async def run(self, websocket):
+            assert self.display.state == DisplayState.IDLE
+
+    class Transport:
+        def __init__(self, *args):
+            pass
+
+        async def run(self, handler):
+            await handler("connection")
+
+    monkeypatch.setattr(voice_input, "OpenWakeWordDetector", lambda *args: object())
+    monkeypatch.setattr(voice_input, "WebRtcVoiceActivityDetector", lambda: object())
+    monkeypatch.setattr(voice_input, "JabraAudioPlayback", lambda **kwargs: object())
+    monkeypatch.setattr(voice_input, "AlsaAudioDeviceBackend", lambda: object())
+    monkeypatch.setattr(
+        voice_input, "JabraAudioCapture", lambda *args, **kwargs: SimpleNamespace(close=lambda: None)
+    )
+    monkeypatch.setattr(voice_input, "PostWakeCapture", lambda *args, **kwargs: object())
+    monkeypatch.setattr(voice_input, "SatelliteVoiceClient", Client)
+    monkeypatch.setattr(voice_input, "SecureVoiceTransport", Transport)
+    monkeypatch.setattr(voice_display_gc9a01, "GC9A01Backend", Backend)
+    monkeypatch.setattr(voice_display_worker, "VoiceDisplayWorker", Worker)
+    assert voice_input.main(ARGS + ["--display", "--display-spi-bus", "1"]) == 0
+    assert seen[0][1].bus == 1
+    assert seen[1:] == [("start", DisplayState.UNAVAILABLE), ("stop", DisplayState.UNAVAILABLE)]
 
 
 @pytest.mark.parametrize(

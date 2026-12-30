@@ -19,13 +19,20 @@ mina-service = "mina.service:main"
 mina-voice-input = "mina.voice_input:main"
 
 [project.optional-dependencies]
+display = [
+    "Pillow==12.3.0",
+    "adafruit-circuitpython-rgb-display==3.14.6",
+    "Adafruit-Blinka==10.6.0",
+    "gpiod==2.6.0; sys_platform == 'linux'",
+    "spidev==3.8; sys_platform == 'linux'",
+]
 voice = [
     "openwakeword==0.6.0",
     "sounddevice==0.5.6",
     "webrtcvad-wheels==2.0.14.post1",
     "websockets==17.4",
 ]
-test = ["pytest==9.2.0"]
+test = ["Pillow==12.3.0", "pytest==9.2.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

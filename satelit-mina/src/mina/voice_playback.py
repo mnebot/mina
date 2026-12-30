@@ -8,6 +8,8 @@ from threading import Lock
 import time
 from typing import Protocol
 
+from mina.voice_display_level import pcm_level
+
 
 _LOG = logging.getLogger(__name__)
 _QUEUE_CAPACITY = 4
@@ -22,6 +24,9 @@ class _OutputBuffer(Protocol):
 
 
 class _OutputStream(Protocol):
+    @property
+    def active(self) -> bool: ...
+
     def start(self) -> None: ...
 
     def abort(self) -> None: ...
@@ -31,6 +36,7 @@ class _OutputStream(Protocol):
 
 class _SoundDevice(Protocol):
     PortAudioError: type[Exception]
+    CallbackStop: type[Exception]
 
     def query_hostapis(self) -> Sequence[Mapping[str, object]]: ...
 
@@ -39,6 +45,7 @@ class _SoundDevice(Protocol):
     def RawOutputStream(
         self, *, device: int, samplerate: int, channels: int, dtype: str,
         callback: Callable[[_OutputBuffer, int, object, object], None],
+        finished_callback: Callable[[], None],
     ) -> _OutputStream: ...
 
 
@@ -79,27 +86,40 @@ class JabraAudioPlayback:
         self._stream: _OutputStream | None = None
         self._underflow = False
         self._first_audio: Callable[[float], None] | None = None
+        self._on_drained: Callable[[], None] | None = None
+        self._on_level: Callable[[float], None] | None = None
+        self._finishing = False
+        self._draining = False
         self._loop: asyncio.AbstractEventLoop | None = None
+
+    def _take_audio(self, data: bytearray, size: int) -> None:
+        while len(data) < size and self._current is not None:
+            if not self._pending:
+                if not self._queue:
+                    break
+                self._pending = self._queue.popleft()
+            length = min(size - len(data), len(self._pending))
+            data.extend(self._pending[:length])
+            self._pending = self._pending[length:]
 
     def _callback(self, output: _OutputBuffer, frames: int, time_info: object, status: object) -> None:
         size = frames * 2 * self._channels
         data = bytearray()
         first_audio = None
         loop = None
+        stop_after_buffer = False
+        on_level = None
         with self._guard:
             if status:
                 self._underflow = True
-            while len(data) < size and self._current is not None:
-                if not self._pending:
-                    if not self._queue:
-                        break
-                    self._pending = self._queue.popleft()
-                length = min(size - len(data), len(self._pending))
-                data.extend(self._pending[:length])
-                self._pending = self._pending[length:]
+            self._take_audio(data, size)
             if data and self._first_audio is not None:
                 first_audio, self._first_audio = self._first_audio, None
                 loop = self._loop
+            if self._finishing and not self._pending and not self._queue:
+                self._draining = True
+                stop_after_buffer = True
+            on_level = self._on_level
         if first_audio is not None and loop is not None:
             played_at = time.monotonic()
             dac_time = getattr(time_info, "outputBufferDacTime", None)
@@ -109,6 +129,25 @@ class JabraAudioPlayback:
             loop.call_soon_threadsafe(first_audio, played_at)
         data.extend(b"\0" * (size - len(data)))
         output[:] = data
+        if on_level is not None:
+            on_level(pcm_level(data))
+        if stop_after_buffer:
+            raise self._sounddevice.CallbackStop
+
+    def _stream_finished(self, interaction_id: str) -> None:
+        with self._guard:
+            if self._current != interaction_id or not self._draining:
+                return
+            callback, self._on_drained = self._on_drained, None
+            loop = self._loop
+        if callback is not None and loop is not None:
+            loop.call_soon_threadsafe(self._notify_drained, interaction_id, callback)
+
+    def _notify_drained(self, interaction_id: str, callback: Callable[[], None]) -> None:
+        with self._guard:
+            if self._current != interaction_id or not self._draining:
+                return
+        callback()
 
     def _report_underflow(self) -> None:
         with self._guard:
@@ -117,12 +156,13 @@ class JabraAudioPlayback:
         if underflow:
             _LOG.warning("ALSA output reported an audio playback underrun")
 
-    def _open(self, sample_rate: int) -> _OutputStream:
+    def _open(self, interaction_id: str, sample_rate: int) -> _OutputStream:
         stream = None
         try:
             stream = self._sounddevice.RawOutputStream(
                 device=self._device, samplerate=sample_rate, channels=self._channels, dtype="int16",
                 callback=self._callback,
+                finished_callback=lambda: self._stream_finished(interaction_id),
             )
             stream.start()
             return stream
@@ -137,7 +177,8 @@ class JabraAudioPlayback:
     def _close(self, stream: _OutputStream) -> None:
         try:
             try:
-                stream.abort()
+                if stream.active:
+                    stream.abort()
             finally:
                 stream.close()
         except self._sounddevice.PortAudioError:
@@ -149,6 +190,10 @@ class JabraAudioPlayback:
             self._queue.clear()
             self._pending = b""
             self._first_audio = None
+            self._on_drained = None
+            self._on_level = None
+            self._finishing = False
+            self._draining = False
             self._loop = None
             stream = self._stream
             self._stream = None
@@ -164,6 +209,8 @@ class JabraAudioPlayback:
     async def start(
         self, interaction_id: str, sample_rate: int,
         on_first_audio: Callable[[float], None] | None = None,
+        on_drained: Callable[[], None] | None = None,
+        on_level: Callable[[float], None] | None = None,
     ) -> None:
         if isinstance(sample_rate, bool) or not 8000 <= sample_rate <= 96000:
             raise AudioPlaybackError("Invalid output sample rate")
@@ -172,8 +219,10 @@ class JabraAudioPlayback:
             with self._guard:
                 self._current = interaction_id
                 self._first_audio = on_first_audio
+                self._on_drained = on_drained
+                self._on_level = on_level
                 self._loop = asyncio.get_running_loop()
-            task = asyncio.create_task(asyncio.to_thread(self._open, sample_rate))
+            task = asyncio.create_task(asyncio.to_thread(self._open, interaction_id, sample_rate))
             try:
                 self._stream = await asyncio.shield(task)
             except asyncio.CancelledError:
@@ -184,12 +233,16 @@ class JabraAudioPlayback:
                     with self._guard:
                         self._current = None
                         self._first_audio = None
+                        self._on_drained = None
+                        self._on_level = None
                         self._loop = None
                 raise
             except AudioPlaybackError:
                 with self._guard:
                     self._current = None
                     self._first_audio = None
+                    self._on_drained = None
+                    self._on_level = None
                     self._loop = None
                 raise
 
@@ -215,6 +268,8 @@ class JabraAudioPlayback:
         with self._guard:
             if interaction_id != self._current:
                 return
+            if self._on_drained is not None:
+                self._finishing = True
         self._report_underflow()
 
     async def stop(self) -> None:
