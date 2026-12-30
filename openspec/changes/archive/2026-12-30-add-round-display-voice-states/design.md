@@ -55,4 +55,4 @@ Deploy without enabling the display to preserve the existing voice service. On t
 
 ## Open Questions
 
-- What are the provenance and license of the user-provided controller code, and are its dependencies compatible with the target service environment? Resolve these before reusing code or completing hardware integration.
+- The unknown-provenance user-provided controller example was not reused. The implementation uses the independently licensed MIT Adafruit CircuitPython RGB Display backend and related pinned dependencies instead. Remaining physical integration and timing verification are tracked under tasks 4.2 and 4.3.
