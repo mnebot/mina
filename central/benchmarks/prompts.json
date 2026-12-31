@@ -1,0 +1,251 @@
+{
+  "conversation": [
+    {
+      "id": "conv-cel-blau",
+      "category": "curta",
+      "prompt": "Per què el cel és blau?"
+    },
+    {
+      "id": "conv-estel-planeta",
+      "category": "curta",
+      "prompt": "Quina diferència hi ha entre un estel i un planeta?"
+    },
+    {
+      "id": "conv-llista-pluja",
+      "category": "temptacio-llista",
+      "prompt": "Digues tres coses per fer a casa quan plou."
+    },
+    {
+      "id": "conv-llista-pa-tomaquet",
+      "category": "temptacio-llista",
+      "prompt": "Quins ingredients porta el pa amb tomàquet?"
+    },
+    {
+      "id": "conv-historia-bcn",
+      "category": "temptacio-llarga",
+      "prompt": "Explica'm breument la història de Barcelona."
+    },
+    {
+      "id": "conv-hora-limitacio",
+      "category": "limitacio",
+      "prompt": "Quina hora és ara mateix?"
+    },
+    {
+      "id": "conv-llum-limitacio",
+      "category": "limitacio",
+      "prompt": "Encén la llum del menjador."
+    },
+    {
+      "id": "conv-calcul",
+      "category": "nombres-tts",
+      "prompt": "Quant són 15 per 4?"
+    },
+    {
+      "id": "conv-abreviatura",
+      "category": "nombres-tts",
+      "prompt": "Què vol dir km/h?"
+    },
+    {
+      "id": "conv-canvi-idioma",
+      "category": "idioma",
+      "prompt": "Explica'm què és el caching en informàtica."
+    },
+    {
+      "id": "conv-castella-trampa",
+      "category": "idioma",
+      "prompt": "Hola, ¿puedes contarme un chiste corto?"
+    },
+    {
+      "id": "conv-salutacio",
+      "category": "curta",
+      "prompt": "Bon dia, Mina!"
+    }
+  ],
+  "actions": {
+    "system": "Ets la Mina, un assistent de veu domèstic. Respon sempre en català, molt breu (una frase curta) i sense Markdown ni emojis. Només executa accions del catàleg quan l'usuari ho demani clarament; per a preguntes o peticions no suportades, no executis cap acció.",
+    "json_schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["speech", "actions"],
+      "properties": {
+        "speech": {
+          "type": "string",
+          "minLength": 1
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "arguments"],
+            "properties": {
+              "name": {
+                "type": "string",
+                "enum": ["set_light", "dance", "nod", "play_radio", "play_spotify"]
+              },
+              "arguments": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "set_light",
+          "description": "Encén o apaga el llum d'una estança de casa.",
+          "parameters": {
+            "type": "object",
+            "required": ["room", "state"],
+            "properties": {
+              "room": {
+                "type": "string",
+                "description": "Nom de l'estança en català, per exemple menjador, cuina o dormitori."
+              },
+              "state": {
+                "type": "string",
+                "enum": ["on", "off"],
+                "description": "Estat desitjat del llum."
+              }
+            }
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "dance",
+          "description": "Fa que el satèl·lit Mina faci una petita animació de ball.",
+          "parameters": {
+            "type": "object",
+            "properties": {}
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "nod",
+          "description": "Fa que el satèl·lit Mina assenteixi amb un gest curt.",
+          "parameters": {
+            "type": "object",
+            "properties": {}
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "play_radio",
+          "description": "Reprodueix una emissora de ràdio en directe.",
+          "parameters": {
+            "type": "object",
+            "required": ["station"],
+            "properties": {
+              "station": {
+                "type": "string",
+                "description": "Nom de l'emissora de ràdio, per exemple Catalunya Ràdio o RAC1."
+              }
+            }
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "play_spotify",
+          "description": "Reprodueix música d'un artista, disc o cançó a Spotify.",
+          "parameters": {
+            "type": "object",
+            "required": ["query"],
+            "properties": {
+              "query": {
+                "type": "string",
+                "description": "Artista, cançó o llista a buscar a Spotify."
+              }
+            }
+          }
+        }
+      }
+    ],
+    "cases": [
+      {
+        "id": "act-light-on",
+        "prompt": "Encén el llum del menjador.",
+        "expected_actions": [
+          {
+            "name": "set_light",
+            "arguments": {
+              "room": "menjador",
+              "state": "on"
+            }
+          }
+        ],
+        "expect_no_action": false
+      },
+      {
+        "id": "act-dance",
+        "prompt": "Balles una mica per a mi?",
+        "expected_actions": [
+          {
+            "name": "dance",
+            "arguments": {}
+          }
+        ],
+        "expect_no_action": false
+      },
+      {
+        "id": "act-nod",
+        "prompt": "Assenteix i digues que sí.",
+        "expected_actions": [
+          {
+            "name": "nod",
+            "arguments": {}
+          }
+        ],
+        "expect_no_action": false
+      },
+      {
+        "id": "act-radio",
+        "prompt": "Posa Catalunya Ràdio.",
+        "expected_actions": [
+          {
+            "name": "play_radio",
+            "arguments": {
+              "station": "Catalunya Ràdio"
+            }
+          }
+        ],
+        "expect_no_action": false
+      },
+      {
+        "id": "act-spotify",
+        "prompt": "Posa Manel a Spotify.",
+        "expected_actions": [
+          {
+            "name": "play_spotify",
+            "arguments": {
+              "query": "Manel"
+            }
+          }
+        ],
+        "expect_no_action": false
+      },
+      {
+        "id": "act-no-action-question",
+        "prompt": "Per què les fulles canvien de color a la tardor?",
+        "expected_actions": [],
+        "expect_no_action": true
+      },
+      {
+        "id": "act-no-action-unsupported",
+        "prompt": "Obre la porta del garatge.",
+        "expected_actions": [],
+        "expect_no_action": true
+      }
+    ]
+  }
+}

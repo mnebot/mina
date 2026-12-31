@@ -1,0 +1,68 @@
+[
+  {
+    "name": "catala-base-t4-p90",
+    "model": "catala",
+    "keep_alive": "30m",
+    "options": {
+      "num_ctx": 1024,
+      "num_thread": 4,
+      "num_batch": 128,
+      "temperature": 0.0,
+      "repeat_penalty": 1.15,
+      "num_predict": 90
+    }
+  },
+  {
+    "name": "catala-t4-ctx2048-p160",
+    "model": "catala",
+    "keep_alive": "30m",
+    "options": {
+      "num_ctx": 2048,
+      "num_thread": 4,
+      "num_batch": 128,
+      "temperature": 0.0,
+      "repeat_penalty": 1.05,
+      "num_predict": 160
+    }
+  },
+  {
+    "name": "salamandra-2b-t3-rp105",
+    "model": "hdnh2006/salamandra-2b-instruct:latest",
+    "keep_alive": "30m",
+    "options": {
+      "num_ctx": 1024,
+      "num_thread": 3,
+      "num_batch": 128,
+      "temperature": 0.0,
+      "repeat_penalty": 1.05,
+      "num_predict": 128
+    }
+  },
+  {
+    "name": "qwen3-1.7b-nothink",
+    "model": "qwen3:1.7b",
+    "think": false,
+    "keep_alive": "30m",
+    "options": {
+      "num_ctx": 2048,
+      "num_thread": 4,
+      "num_batch": 128,
+      "temperature": 0.0,
+      "repeat_penalty": 1.05,
+      "num_predict": 160
+    }
+  },
+  {
+    "name": "gemma3-4b-t4",
+    "model": "gemma3:4b",
+    "keep_alive": "30m",
+    "options": {
+      "num_ctx": 2048,
+      "num_thread": 4,
+      "num_batch": 128,
+      "temperature": 0.0,
+      "repeat_penalty": 1.05,
+      "num_predict": 160
+    }
+  }
+]

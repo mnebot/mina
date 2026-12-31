@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 from functools import partial
+import json
 import logging
 import os
 from pathlib import Path
@@ -15,7 +16,7 @@ from mina_central.listener import (
     serve_voice,
     validate_lan_benchmark_address,
 )
-from mina_central.ollama import LocalOllama
+from mina_central.ollama import LocalOllama, parse_keep_alive, validate_options
 from mina_central.pipeline import VoicePipeline
 from mina_central.stt import CatalanSpeechRecognition, SpeechRecognitionError
 from mina_central.tts import CatalanSpeechSynthesis, SpeechSynthesisError
@@ -23,6 +24,14 @@ from mina_central.voice_connection import handle_voice_connection
 
 
 _LOG = logging.getLogger(__name__)
+
+
+def _load_ollama_options(path: Path) -> dict[str, object]:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ValueError(f"Unable to read Ollama options file {path}: {error}") from None
+    return validate_options(payload)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -44,6 +53,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--no-thinking", action="store_true",
         help="Disable Ollama thinking for compatible models",
+    )
+    parser.add_argument(
+        "--ollama-keep-alive",
+        help="Optional Ollama keep_alive duration string or integer seconds (e.g. 30m, 0, -1)",
+    )
+    parser.add_argument(
+        "--ollama-options", type=Path,
+        help="Optional local JSON file containing an Ollama options object",
     )
     parser.add_argument(
         "--log-conversation", action="store_true",
@@ -73,6 +90,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         _LOG.warning(
             "Windows firewall and Tailscale policy are not checked; verify network restrictions before use"
         )
+    if arguments.ollama_keep_alive is not None:
+        try:
+            keep_alive: str | int | None = parse_keep_alive(arguments.ollama_keep_alive)
+        except ValueError as error:
+            parser.error(str(error))
+    else:
+        keep_alive = None
+    if arguments.ollama_options is not None:
+        try:
+            ollama_options: dict[str, object] | None = _load_ollama_options(
+                arguments.ollama_options
+            )
+        except ValueError as error:
+            parser.error(str(error))
+    else:
+        ollama_options = None
     errors = preflight.check_prerequisites(
         dict(os.environ), require_tailscale=not lan_benchmark
     )
@@ -85,9 +118,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             arguments.address = tailscale.local_ipv4_address()
         recognition = CatalanSpeechRecognition(Path(os.environ["MINA_STT_MODEL_DIR"]))
         synthesis = CatalanSpeechSynthesis(Path(os.environ["MINA_PIPER_MODEL"]))
+        model_kwargs: dict[str, object] = {"disable_thinking": arguments.no_thinking}
+        if ollama_options is not None:
+            model_kwargs["options"] = ollama_options
+        if keep_alive is not None:
+            model_kwargs["keep_alive"] = keep_alive
         model = LocalOllama(
             os.environ.get("MINA_OLLAMA_MODEL", "catala").strip(),
-            disable_thinking=arguments.no_thinking,
+            **model_kwargs,
         )
         pipeline = VoicePipeline(
             recognition, model, synthesis,

@@ -1,0 +1,28 @@
+# Model base de la central Mina (Ollama)
+# Incorporat a partir de C:\Users\mnebo\Modelfile.
+#
+# Crea o actualitza el model local `catala` amb:
+#   ollama create catala -f central/Modelfile
+#
+# AVIS DE TAG I REPRODUIBILITAT:
+#   `:latest` es mutable. Quan fixis un candidat guanyador despres d'un
+#   benchmark, registra el digest (`ollama list` / `ollama show`) o fixa
+#   un tag concret. Consulta les condicions i llicencia del model d'origen
+#   (Salamandra 2B Instruct, BSC / Projecte Aina) abans de distribuir-lo.
+#
+# PRECEDENCIA DEL SYSTEM PROMPT:
+#   En execucio real, `central/src/mina_central/pipeline.py` envia el seu
+#   propi missatge `role: "system"` a `/api/chat`, que SOBREESCRIU aquesta
+#   directiva SYSTEM. Aquest SYSTEM actua nomes com a valor per defecte si
+#   consultes el model directament (p. ex. `ollama run catala`).
+
+FROM hdnh2006/salamandra-2b-instruct:latest
+
+SYSTEM "Ets la Mina, un assistent de veu domèstic. Respon exclusivament en català, de forma directa, natural i molt breu, en una o dues frases curtes com a màxim. No facis llistes ni usis format Markdown, emojis o emoticones."
+
+PARAMETER num_ctx 1024
+PARAMETER num_thread 4
+PARAMETER num_batch 128
+PARAMETER temperature 0.3
+PARAMETER repeat_penalty 1.15
+PARAMETER num_predict 90

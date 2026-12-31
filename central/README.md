@@ -86,7 +86,10 @@ Opcionalment, `MINA_OLLAMA_MODEL` canvia el nom local del model, que per defecte
 pensant abans de respondre, inicia el servei amb `--no-thinking` per demanar a
 Ollama que desactivi aquest mode. Sense l'opció s'utilitza el valor predeterminat
 del model; el comportament depèn de la compatibilitat de la versió d'Ollama i
-del model.
+del model. També pots ajustar `--ollama-keep-alive` (p. ex. `30m` o `-1`) i
+`--ollama-options` (ruta a un fitxer JSON local d'opcions d'Ollama). Consulta
+la [guia d'optimització del model i benchmarking](docs/optimitzacio-model.md)
+per al `Modelfile` versionat i la comparativa de models locals.
 
 La central demana al model respostes en català d'una o dues frases curtes,
 sense llistes, Markdown ni emoticones. També filtra els emojis i les emoticones

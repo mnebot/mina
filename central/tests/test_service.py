@@ -148,3 +148,55 @@ def test_service_passes_diagnostic_and_no_thinking_options(monkeypatch, caplog):
         "--address", "100.64.1.2", "--no-thinking", "--log-conversation"
     ]) == 0
     assert "Conversation text logging is enabled" in caplog.text
+
+
+def test_service_passes_ollama_options_and_keep_alive(monkeypatch, tmp_path):
+    options_file = tmp_path / "options.json"
+    options_file.write_text('{"num_ctx": 1024, "num_thread": 4, "num_predict": 90}', encoding="utf-8")
+    captured = {}
+    monkeypatch.setattr(service.preflight, "check_prerequisites", lambda env, **kwargs: [])
+    monkeypatch.setenv("MINA_STT_MODEL_DIR", "whisper")
+    monkeypatch.setenv("MINA_PIPER_MODEL", "ona.onnx")
+
+    def fake_ollama(model, **kwargs):
+        captured["model"] = model
+        captured["kwargs"] = kwargs
+        return "ollama"
+
+    async def serve(address, port, allowlist, handler):
+        assert handler.keywords["pipeline"] == "pipeline"
+
+    monkeypatch.setattr(service, "CatalanSpeechRecognition", lambda path: None)
+    monkeypatch.setattr(service, "CatalanSpeechSynthesis", lambda path: None)
+    monkeypatch.setattr(service, "LocalOllama", fake_ollama)
+    monkeypatch.setattr(service, "VoicePipeline", lambda *args, **kwargs: "pipeline")
+    monkeypatch.setattr(service, "serve_voice", serve)
+    assert service.main([
+        "--address", "100.64.1.2",
+        "--ollama-keep-alive", "30m",
+        "--ollama-options", str(options_file),
+    ]) == 0
+    assert captured == {
+        "model": "catala",
+        "kwargs": {
+            "disable_thinking": False,
+            "options": {"num_ctx": 1024, "num_thread": 4, "num_predict": 90},
+            "keep_alive": "30m",
+        },
+    }
+
+
+def test_service_rejects_invalid_ollama_options_file(tmp_path, capsys):
+    bad_file = tmp_path / "bad.json"
+    bad_file.write_text('["not-an-object"]', encoding="utf-8")
+    with pytest.raises(SystemExit) as error:
+        service.main(["--address", "100.64.1.2", "--ollama-options", str(bad_file)])
+    assert error.value.code == 2
+    assert "JSON object" in capsys.readouterr().err
+
+
+def test_service_rejects_missing_ollama_options_file(tmp_path, capsys):
+    with pytest.raises(SystemExit) as error:
+        service.main(["--address", "100.64.1.2", "--ollama-options", str(tmp_path / "missing.json")])
+    assert error.value.code == 2
+    assert "Unable to read Ollama options file" in capsys.readouterr().err
