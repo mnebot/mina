@@ -143,10 +143,12 @@ class VoicePipeline:
         began = time.monotonic()
         async with self._stt_lock:
             transcript = await _in_thread(partial(self._recognition.transcribe, utterance.pcm))
+        audio_duration = len(utterance.pcm) / (16000 * 2)
         _LOG.info(
-            "Voice recognition interaction_id=%s duration=%.3f",
+            "Voice recognition interaction_id=%s duration=%.3f audio_duration=%.3f",
             utterance.interaction_id,
             time.monotonic() - began,
+            audio_duration,
         )
         if self._log_conversation:
             _LOG.info("Voice input interaction_id=%s text=%r", utterance.interaction_id, transcript)

@@ -58,7 +58,7 @@ def test_service_fails_closed_when_local_address_cannot_be_detected(monkeypatch,
 
     monkeypatch.setattr(service.tailscale, "local_ipv4_address", fail)
     monkeypatch.setattr(
-        service, "CatalanSpeechRecognition", lambda path: pytest.fail("Unexpected setup")
+        service, "CatalanSpeechRecognition", lambda path, **kwargs: pytest.fail("Unexpected setup")
     )
     assert service.main([]) == 1
     assert "No active local Tailscale address is available" in caplog.text
@@ -91,7 +91,7 @@ def test_service_wires_local_models_and_selected_listener(
     async def serve_lan(address, port, handler):
         calls["lan_listener"] = (address, port, handler)
 
-    monkeypatch.setattr(service, "CatalanSpeechRecognition", lambda path: ("stt", path))
+    monkeypatch.setattr(service, "CatalanSpeechRecognition", lambda path, **kwargs: ("stt", path, kwargs))
     monkeypatch.setattr(service, "CatalanSpeechSynthesis", lambda path: ("tts", path))
     monkeypatch.setattr(
         service, "LocalOllama",
@@ -136,7 +136,7 @@ def test_service_passes_diagnostic_and_no_thinking_options(monkeypatch, caplog):
     async def serve(address, port, allowlist, handler):
         assert handler.keywords["pipeline"] is True
 
-    monkeypatch.setattr(service, "CatalanSpeechRecognition", lambda path: None)
+    monkeypatch.setattr(service, "CatalanSpeechRecognition", lambda path, **kwargs: None)
     monkeypatch.setattr(service, "CatalanSpeechSynthesis", lambda path: None)
     monkeypatch.setattr(service, "LocalOllama", lambda model, *, disable_thinking: disable_thinking)
     monkeypatch.setattr(
@@ -166,7 +166,7 @@ def test_service_passes_ollama_options_and_keep_alive(monkeypatch, tmp_path):
     async def serve(address, port, allowlist, handler):
         assert handler.keywords["pipeline"] == "pipeline"
 
-    monkeypatch.setattr(service, "CatalanSpeechRecognition", lambda path: None)
+    monkeypatch.setattr(service, "CatalanSpeechRecognition", lambda path, **kwargs: None)
     monkeypatch.setattr(service, "CatalanSpeechSynthesis", lambda path: None)
     monkeypatch.setattr(service, "LocalOllama", fake_ollama)
     monkeypatch.setattr(service, "VoicePipeline", lambda *args, **kwargs: "pipeline")
@@ -200,3 +200,69 @@ def test_service_rejects_missing_ollama_options_file(tmp_path, capsys):
         service.main(["--address", "100.64.1.2", "--ollama-options", str(tmp_path / "missing.json")])
     assert error.value.code == 2
     assert "Unable to read Ollama options file" in capsys.readouterr().err
+
+
+def test_service_passes_stt_cli_options_without_logging_prompt(monkeypatch, tmp_path, caplog):
+    model_dir = tmp_path / "whisper-small"
+    captured = {}
+    checked_env = {}
+
+    def fake_preflight(env, **kwargs):
+        checked_env.update(env)
+        return []
+
+    def fake_stt(path, **kwargs):
+        captured["path"] = path
+        captured["kwargs"] = kwargs
+        return "stt"
+
+    async def serve(address, port, allowlist, handler):
+        assert handler.keywords["pipeline"] == "pipeline"
+
+    monkeypatch.setenv("MINA_STT_MODEL_DIR", "old-whisper")
+    monkeypatch.setenv("MINA_PIPER_MODEL", "ona.onnx")
+    monkeypatch.setattr(service.preflight, "check_prerequisites", fake_preflight)
+    monkeypatch.setattr(service, "CatalanSpeechRecognition", fake_stt)
+    monkeypatch.setattr(service, "CatalanSpeechSynthesis", lambda path: None)
+    monkeypatch.setattr(service, "LocalOllama", lambda model, **kwargs: "ollama")
+    monkeypatch.setattr(service, "VoicePipeline", lambda *args, **kwargs: "pipeline")
+    monkeypatch.setattr(service, "serve_voice", serve)
+    caplog.set_level("INFO")
+    assert service.main([
+        "--address", "100.64.1.2",
+        "--stt-model-dir", str(model_dir),
+        "--stt-cpu-threads", "3",
+        "--stt-beam-size", "2",
+        "--stt-compute-type", "int8_float32",
+        "--stt-initial-prompt", "prompt secret de prova",
+        "--stt-vad-filter",
+    ]) == 0
+    assert checked_env["MINA_STT_MODEL_DIR"] == str(model_dir)
+    assert os.environ["MINA_STT_MODEL_DIR"] == "old-whisper"
+    assert captured == {
+        "path": model_dir,
+        "kwargs": {
+            "compute_type": "int8_float32",
+            "cpu_threads": 3,
+            "beam_size": 2,
+            "initial_prompt": "prompt secret de prova",
+            "vad_filter": True,
+        },
+    }
+    assert "STT config cpu_threads=3 beam_size=2 compute_type=int8_float32 vad_filter=True has_prompt=True" in caplog.text
+    assert "prompt secret de prova" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "args,expected_error",
+    [
+        (["--address", "100.64.1.2", "--stt-cpu-threads", "0"], "--stt-cpu-threads"),
+        (["--address", "100.64.1.2", "--stt-beam-size", "0"], "--stt-beam-size"),
+        (["--address", "100.64.1.2", "--stt-compute-type", "  "], "--stt-compute-type"),
+    ],
+)
+def test_service_rejects_invalid_stt_cli_options(args, expected_error, capsys):
+    with pytest.raises(SystemExit) as error:
+        service.main(args)
+    assert error.value.code == 2
+    assert expected_error in capsys.readouterr().err

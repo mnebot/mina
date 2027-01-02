@@ -63,6 +63,30 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Optional local JSON file containing an Ollama options object",
     )
     parser.add_argument(
+        "--stt-model-dir", type=Path,
+        help="Override MINA_STT_MODEL_DIR with a local faster-whisper model directory",
+    )
+    parser.add_argument(
+        "--stt-cpu-threads", type=int, default=4,
+        help="CPU threads used by local faster-whisper (default: 4)",
+    )
+    parser.add_argument(
+        "--stt-beam-size", type=int, default=1,
+        help="Beam size used by local faster-whisper (default: 1)",
+    )
+    parser.add_argument(
+        "--stt-compute-type", default="int8",
+        help="CTranslate2 compute type used by local faster-whisper (default: int8)",
+    )
+    parser.add_argument(
+        "--stt-initial-prompt",
+        help="Optional Catalan initial prompt for local faster-whisper decoding",
+    )
+    parser.add_argument(
+        "--stt-vad-filter", action="store_true",
+        help="Enable Whisper built-in VAD filtering during transcription",
+    )
+    parser.add_argument(
         "--log-conversation", action="store_true",
         help="Log recognized and generated text, including potentially sensitive content",
     )
@@ -106,8 +130,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             parser.error(str(error))
     else:
         ollama_options = None
+    if arguments.stt_cpu_threads < 1:
+        parser.error("--stt-cpu-threads must be at least 1")
+    if arguments.stt_beam_size < 1:
+        parser.error("--stt-beam-size must be at least 1")
+    stt_compute_type = arguments.stt_compute_type.strip()
+    if not stt_compute_type:
+        parser.error("--stt-compute-type must not be empty")
+    stt_initial_prompt = (
+        arguments.stt_initial_prompt.strip()
+        if isinstance(arguments.stt_initial_prompt, str) and arguments.stt_initial_prompt.strip()
+        else None
+    )
+    check_env = dict(os.environ)
+    if arguments.stt_model_dir is not None:
+        check_env["MINA_STT_MODEL_DIR"] = str(arguments.stt_model_dir)
     errors = preflight.check_prerequisites(
-        dict(os.environ), require_tailscale=not lan_benchmark
+        check_env, require_tailscale=not lan_benchmark
     )
     if errors:
         for error in errors:
@@ -116,7 +155,27 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if not lan_benchmark and arguments.address is None:
             arguments.address = tailscale.local_ipv4_address()
-        recognition = CatalanSpeechRecognition(Path(os.environ["MINA_STT_MODEL_DIR"]))
+        stt_model_dir = (
+            arguments.stt_model_dir
+            if arguments.stt_model_dir is not None
+            else Path(check_env["MINA_STT_MODEL_DIR"])
+        )
+        _LOG.info(
+            "STT config cpu_threads=%d beam_size=%d compute_type=%s vad_filter=%s has_prompt=%s",
+            arguments.stt_cpu_threads,
+            arguments.stt_beam_size,
+            stt_compute_type,
+            arguments.stt_vad_filter,
+            stt_initial_prompt is not None,
+        )
+        recognition = CatalanSpeechRecognition(
+            stt_model_dir,
+            compute_type=stt_compute_type,
+            cpu_threads=arguments.stt_cpu_threads,
+            beam_size=arguments.stt_beam_size,
+            initial_prompt=stt_initial_prompt,
+            vad_filter=arguments.stt_vad_filter,
+        )
         synthesis = CatalanSpeechSynthesis(Path(os.environ["MINA_PIPER_MODEL"]))
         model_kwargs: dict[str, object] = {"disable_thinking": arguments.no_thinking}
         if ollama_options is not None:

@@ -223,6 +223,8 @@ def test_pipeline_logs_correlated_phase_durations_without_content_by_default(
         "Voice Piper first PCM",
     ):
         assert f"{phase} interaction_id={FIRST} duration=" in caplog.text
+    assert f"Voice recognition interaction_id={FIRST} duration=" in caplog.text
+    assert " audio_duration=0.000" in caplog.text
     if log_conversation:
         assert f"Voice input interaction_id={FIRST} text='frase secreta de prova'" in caplog.text
         assert f"Voice output interaction_id={FIRST} text='resposta privada de prova. '" in caplog.text
