@@ -1,14 +1,32 @@
 param(
-    [string]$ModelDirectory = 'C:\models'
+    [string]$ModelDirectory = 'C:\models',
+    [ValidateSet('tiny', 'base', 'small')]
+    [string]$WhisperModel = 'tiny'
 )
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-$whisperDirectory = Join-Path $ModelDirectory 'whisper'
+$whisperSources = @{
+    tiny = @{
+        Directory = 'whisper'
+        Url = 'https://huggingface.co/Systran/faster-whisper-tiny/resolve/d90ca5fe260221311c53c58e660288d3deb8d356'
+    }
+    base = @{
+        Directory = 'whisper-base'
+        Url = 'https://huggingface.co/Systran/faster-whisper-base/resolve/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66'
+    }
+    small = @{
+        Directory = 'whisper-small'
+        Url = 'https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120'
+    }
+}
+
+$whisperConfig = $whisperSources[$WhisperModel]
+$whisperDirectory = Join-Path $ModelDirectory $whisperConfig.Directory
 New-Item -ItemType Directory -Force -Path $whisperDirectory | Out-Null
 
-$whisperUrl = 'https://huggingface.co/Systran/faster-whisper-tiny/resolve/d90ca5fe260221311c53c58e660288d3deb8d356'
+$whisperUrl = $whisperConfig.Url
 $piperUrl = 'https://huggingface.co/rhasspy/piper-voices/resolve/5ec43b186ef915a195d3ddbcfd9916e76c503c3f/ca/ca_ES/upc_ona/medium'
 $downloads = @(
     @{ Url = "$whisperUrl/model.bin"; Destination = (Join-Path $whisperDirectory 'model.bin') }
@@ -43,4 +61,4 @@ foreach ($download in $downloads) {
 
 $env:MINA_STT_MODEL_DIR = $whisperDirectory
 $env:MINA_PIPER_MODEL = Join-Path $ModelDirectory 'ca_ES-upc_ona-medium.onnx'
-Write-Host 'Models descarregats i variables configurades per a aquesta sessio.'
+Write-Host "Models descarregats ($WhisperModel) i variables configurades per a aquesta sessio."

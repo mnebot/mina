@@ -69,9 +69,51 @@ configura les variables per a la sessió actual de PowerShell. No comprova ni
 sobreescriu fitxers existents; verifiqueu-los abans de reutilitzar-los.
 
 ```powershell
-.\download-models.ps1
+.\download-models.ps1                 # faster-whisper-tiny a C:\models\whisper
+.\download-models.ps1 -WhisperModel base   # a C:\models\whisper-base
+.\download-models.ps1 -WhisperModel small  # a C:\models\whisper-small
 .\.venv\Scripts\mina-central-check.exe
 ```
+
+Per defecte, `mina-central-voice` executa Whisper local amb `language="ca"`,
+`cpu_threads=4`, `num_workers=1`, `beam_size=1`, `best_of=1`,
+`condition_on_previous_text=False`, `without_timestamps=True`,
+`compute_type="int8"` i `vad_filter=False`. Pots alternar models i ajustar
+paràmetres des de la CLI sense editar codi:
+
+```powershell
+.\.venv\Scripts\mina-central-voice.exe `
+  --stt-model-dir C:\models\whisper-base `
+  --stt-cpu-threads 4 `
+  --stt-beam-size 1 `
+  --stt-compute-type int8
+```
+
+També hi ha `--stt-initial-prompt "..."` (opcional; no es registra als logs
+d'arrencada) i `--stt-vad-filter` (activa el filtre VAD intern de Whisper).
+
+Comparativa sintètica inicial en CPU (`i7-8550U`, `int8`, `beam_size=1`,
+`best_of=1`, `condition_on_previous_text=False`, `without_timestamps=True`,
+5 frases catalanes sintetitzades amb Piper Ona):
+
+| Model / fils | Sense padding (`dur` / `RTF`) | Amb 300 ms silenci (`dur` / `RTF`) | Amb 300 ms + `initial_prompt` (`dur` / `RTF`) | Observació |
+| --- | ---: | ---: | ---: | --- |
+| `tiny` (`cpu_threads=2`) | `0.63 s` / `0.52` | — | — | Errors freqüents en català |
+| `tiny` (`cpu_threads=4`) | `0.62 s` / `0.50` | — | `0.66 s` / `0.35` | Lleu millora de temps; `initial_prompt` no millora la precisió |
+| `base` (`cpu_threads=4`) | `2.16 s` / `1.97` | `1.31 s` / `0.70` | `2.09 s` / `1.13` | Més fidel que `tiny`, però inestable en frases molt curtes; `initial_prompt` alenteix |
+| `small` (`cpu_threads=4`) | `4.06 s` / `3.12` | `4.71 s` / `2.47` | `4.55 s` / `2.40` | Precisió molt superior, però `+3.4–4.1 s` respecte a `tiny` |
+
+*(Mesura sintètica amb Piper Ona.)*
+
+Comparativa real amb micròfon Jabra i `mina-central-voice` (`cpu_threads=4`,
+`beam_size=1`, `compute_type=int8`, `condition_on_previous_text=False`,
+`vad_filter=False`, `has_prompt=False`, `2027-01-02`, 10 frases de prova):
+
+| Model | `Voice recognition` mitjana (rang) | RTF mitjà (rang) | Resultat qualitatiu |
+| --- | --- | --- | --- |
+| `tiny` (`C:\models\whisper`) | `0.53 s` (`0.44–0.88 s`, 12 mostres) | `0.16` (`0.05–0.26`) | Molt ràpid (millora clara passant de `t=2` a `t=4`), però falla frases clau (`ciutat vius`, `despertador`, `temps a Barcelona`). |
+| `base` (`C:\models\whisper-base`) | `0.91 s` (`0.84–1.05 s`, 10 mostres) | `0.27` (`0.17–0.40`) | **Millor equilibri actual:** només `+0.38 s` respecte a `tiny` i encerta la majoria de frases (`despertador`, `Manel a Spotify`, `Catalunya Ràdio`, `temps a Barcelona`, `Quina hora és?`). |
+| `small` (`C:\models\whisper-small`) | `2.97 s` (`2.86–3.05 s`, 9 mostres; +1 pic a `6.11 s`) | `0.91` (`0.67–1.27`) | `+2.44 s` extra respecte a `tiny` (i un pic de `6.11 s`) sense superar `base` amb el Jabra real. |
 
 En la sessió de PowerShell que executa la comprovació, indiqueu els camins reals:
 
@@ -86,7 +128,10 @@ Opcionalment, `MINA_OLLAMA_MODEL` canvia el nom local del model, que per defecte
 pensant abans de respondre, inicia el servei amb `--no-thinking` per demanar a
 Ollama que desactivi aquest mode. Sense l'opció s'utilitza el valor predeterminat
 del model; el comportament depèn de la compatibilitat de la versió d'Ollama i
-del model.
+del model. També pots ajustar `--ollama-keep-alive` (p. ex. `30m` o `-1`) i
+`--ollama-options` (ruta a un fitxer JSON local d'opcions d'Ollama). Consulta
+la [guia d'optimització del model i benchmarking](docs/optimitzacio-model.md)
+per al `Modelfile` versionat i la comparativa de models locals.
 
 La central demana al model respostes en català d'una o dues frases curtes,
 sense llistes, Markdown ni emoticones. També filtra els emojis i les emoticones
@@ -112,8 +157,10 @@ transcripcions, respostes ni secrets:
 - `Voice input receive`: des de l'inici de la interacció fins que arriba
   `input.end`. Inclou el temps durant el qual la persona parla i no és una
   mesura aïllada de la xarxa.
-- `Voice recognition`: temps de la fase STT, inclosa l'espera pel torn del
-  reconeixedor.
+- `Voice recognition`: temps de la fase STT (`duration`), inclosa l'espera
+  pel torn del reconeixedor, i durada de l'àudio processat (`audio_duration`,
+  en segons) per calcular la ràtio de temps real (`RTF = duration / audio_duration`)
+  en comparar `tiny`, `base` i `small`.
 - `Voice model first fragment`: temps des de l'inici de la petició a Ollama
   fins al primer fragment de text.
 - `Voice first synthesizable segment`: temps des de l'inici de la petició a

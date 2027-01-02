@@ -10,7 +10,7 @@ from typing import TypeVar
 
 import emoji
 
-from mina_central.ollama import LocalOllama, OllamaError
+from mina_central.ollama import LocalOllama, OllamaError, OllamaStats
 from mina_central.session import (
     InteractionCancelled,
     SessionClosed,
@@ -32,11 +32,18 @@ _MAX_RESPONSE = 16000
 _SEGMENT_LIMIT = 400
 _SENTENCE = re.compile(r"[.!?;](?:\s+|$)|\n")
 _EMOTICON = re.compile(r"(?<!\w)[:;=8][-^']?[)(/DPp](?!\w)")
+_SAFE_DONE_REASON = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 _T = TypeVar("_T")
+
+
+SYSTEM_PROMPT = _SYSTEM
 
 
 def _without_emoticons(text: str) -> str:
     return _EMOTICON.sub("", emoji.replace_emoji(text, replace=""))
+
+
+strip_emoticons = _without_emoticons
 
 
 def _ready_segment(text: str, *, final: bool = False) -> tuple[str, str] | None:
@@ -52,6 +59,34 @@ def _ready_segment(text: str, *, final: bool = False) -> tuple[str, str] | None:
     else:
         return None
     return text[:end], text[end:]
+
+
+ready_segment = _ready_segment
+
+
+def _log_model_stats(identifier: str, stats: OllamaStats) -> None:
+    parts: list[str] = []
+    for label, value in (
+        ("load_duration_ms", stats.load_duration_ns),
+        ("prompt_eval_duration_ms", stats.prompt_eval_duration_ns),
+        ("eval_duration_ms", stats.eval_duration_ns),
+        ("total_duration_ms", stats.total_duration_ns),
+    ):
+        if value is not None:
+            parts.append(f"{label}={value / 1_000_000:.1f}")
+    if stats.prompt_eval_count is not None:
+        parts.append(f"prompt_eval_count={stats.prompt_eval_count}")
+    if stats.eval_count is not None:
+        parts.append(f"eval_count={stats.eval_count}")
+    if stats.done_reason is not None:
+        reason = (
+            stats.done_reason
+            if _SAFE_DONE_REASON.match(stats.done_reason)
+            else "other"
+        )
+        parts.append(f"done_reason={reason}")
+    if parts:
+        _LOG.info("Voice model stats interaction_id=%s %s", identifier, " ".join(parts))
 
 
 async def _in_thread(function: Callable[[], _T]) -> _T:
@@ -108,10 +143,12 @@ class VoicePipeline:
         began = time.monotonic()
         async with self._stt_lock:
             transcript = await _in_thread(partial(self._recognition.transcribe, utterance.pcm))
+        audio_duration = len(utterance.pcm) / (16000 * 2)
         _LOG.info(
-            "Voice recognition interaction_id=%s duration=%.3f",
+            "Voice recognition interaction_id=%s duration=%.3f audio_duration=%.3f",
             utterance.interaction_id,
             time.monotonic() - began,
+            audio_duration,
         )
         if self._log_conversation:
             _LOG.info("Voice input interaction_id=%s text=%r", utterance.interaction_id, transcript)
@@ -127,7 +164,13 @@ class VoicePipeline:
         model_began = time.monotonic()
         first_fragment = True
         first_segment = True
-        async for fragment in self._model.stream(messages):
+        on_stats = partial(_log_model_stats, utterance.interaction_id)
+        fragments = (
+            self._model.stream(messages, on_stats=on_stats)
+            if isinstance(self._model, LocalOllama)
+            else self._model.stream(messages)
+        )
+        async for fragment in fragments:
             if first_fragment:
                 _LOG.info(
                     "Voice model first fragment interaction_id=%s duration=%.3f",

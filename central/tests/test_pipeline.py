@@ -4,6 +4,7 @@ import logging
 import threading
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from mina_central import ollama, pipeline, stt, tts
@@ -222,6 +223,8 @@ def test_pipeline_logs_correlated_phase_durations_without_content_by_default(
         "Voice Piper first PCM",
     ):
         assert f"{phase} interaction_id={FIRST} duration=" in caplog.text
+    assert f"Voice recognition interaction_id={FIRST} duration=" in caplog.text
+    assert " audio_duration=0.000" in caplog.text
     if log_conversation:
         assert f"Voice input interaction_id={FIRST} text='frase secreta de prova'" in caplog.text
         assert f"Voice output interaction_id={FIRST} text='resposta privada de prova. '" in caplog.text
@@ -406,3 +409,42 @@ def test_cancelled_generation_or_synthesis_cannot_leak_late_audio(stage):
             await asyncio.wait_for(worker, 2)
 
     asyncio.run(run())
+
+
+def test_pipeline_logs_ollama_stats_without_private_text(caplog):
+    async def run():
+        def respond(request):
+            body = (
+                b'{"message":{"content":"Resposta secreta."},"done":true,'
+                b'"load_duration":10000000,"prompt_eval_count":15,'
+                b'"prompt_eval_duration":25000000,"eval_count":3,'
+                b'"eval_duration":45000000,"total_duration":80000000,'
+                b'"done_reason":"length"}\n'
+            )
+            return httpx.Response(200, content=body)
+
+        model = ollama.LocalOllama(transport=httpx.MockTransport(respond))
+        session = VoiceSession()
+        worker = asyncio.create_task(
+            pipeline.VoicePipeline(Recognizer(), model, Synthesizer()).run(session)
+        )
+        caplog.set_level(logging.INFO)
+        try:
+            send_utterance(session)
+            for _ in range(3):
+                await asyncio.wait_for(session.next_output(), 2)
+        finally:
+            session.close()
+            await asyncio.wait_for(worker, 2)
+
+    asyncio.run(run())
+    assert f"Voice model stats interaction_id={FIRST} " in caplog.text
+    assert "load_duration_ms=10.0" in caplog.text
+    assert "prompt_eval_duration_ms=25.0" in caplog.text
+    assert "eval_duration_ms=45.0" in caplog.text
+    assert "total_duration_ms=80.0" in caplog.text
+    assert "prompt_eval_count=15" in caplog.text
+    assert "eval_count=3" in caplog.text
+    assert "done_reason=length" in caplog.text
+    assert "Resposta secreta" not in caplog.text
+    assert "Bon dia" not in caplog.text

@@ -20,6 +20,7 @@ dependencies = [
 [project.scripts]
 mina-central-check = "mina_central.preflight:main"
 mina-central-voice = "mina_central.service:main"
+mina-central-benchmark = "mina_central.benchmark:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
